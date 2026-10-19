@@ -15,15 +15,35 @@ if [[ -n "${MK_DOCKER_CLI_CONFIG:-}" ]]; then
     )
 fi
 
+WORKDIR="/go/src/github.com/harvester/harvester"
+
+# Bind-mount an empty staging directory as the container's dist/artifacts so
+# the large artifacts are written straight to the host instead of being
+# copied out with `docker cp`. It is a sibling of dist/artifacts (same
+# filesystem, so moving files into place is a rename) rather than
+# dist/artifacts itself, which may hold stale files that the in-container
+# `sha512sum harvester*` would otherwise pick up.
+STAGING_DIR="${TOP_DIR}/dist/.iso-artifacts-staging"
+rm -rf "${STAGING_DIR}"
+mkdir -p "${STAGING_DIR}" "${TOP_DIR}/dist/artifacts"
+
 docker rm -f "${CONTAINER_NAME}" 2>/dev/null || true
-cleanup() { docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true; }
+cleanup() {
+    docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
+    rm -rf "${STAGING_DIR}" || true
+}
 trap cleanup EXIT
 
 set -x
+# The build runs as root; hand the staged artifacts back to the host user
+# even when the build fails, so cleanup can remove them.
 docker run --privileged ${MK_DOCKER_RUN_OPTS_TTY} \
     --name ${CONTAINER_NAME} \
     -v /var/run/docker.sock:/var/run/docker.sock \
     -v "${MK_IMAGE_CACHE_VOLUME}:/image-caches" \
+    -v "${STAGING_DIR}:${WORKDIR}/dist/artifacts" \
+    --env MK_HOST_UID="$(id -u)" \
+    --env MK_HOST_GID="$(id -g)" \
     "${docker_config_args[@]}" \
     --env MK_REPO_ID="$MK_REPO_ID" \
     ${RKE2_IMAGE_REPO:+--env RKE2_IMAGE_REPO="$RKE2_IMAGE_REPO"} \
@@ -41,11 +61,12 @@ docker run --privileged ${MK_DOCKER_RUN_OPTS_TTY} \
     ${MK_MONITORING_REGISTRY:+--env MONITORING_PRIME_REGISTRY="$MK_MONITORING_REGISTRY"} \
     ${MK_RELEASE_DOWNLOAD_URL:+--env RELEASE_DOWNLOAD_URL="$MK_RELEASE_DOWNLOAD_URL"} \
     ${MK_ISO_BUILDER_IMAGE} \
-    ./scripts/build-iso
+    bash -c 'trap "chown -R \"\${MK_HOST_UID}:\${MK_HOST_GID}\" dist/artifacts" EXIT; ./scripts/build-iso'
 
-WORKDIR="/go/src/github.com/harvester/harvester/"
-mkdir -p "${TOP_DIR}/dist/artifacts"
-docker cp "${CONTAINER_NAME}:${WORKDIR}/dist/artifacts/." "${TOP_DIR}/dist/artifacts/"
+find "${STAGING_DIR}" -mindepth 1 -maxdepth 1 -exec mv -f -t "${TOP_DIR}/dist/artifacts/" {} +
+rmdir "${STAGING_DIR}"
+# Small, and scripts/package-harvester-repo removes and recreates the
+# directory, which a bind mount point would not allow.
 docker cp "${CONTAINER_NAME}:${WORKDIR}/dist/harvester-cluster-repo" "${TOP_DIR}/dist/"
 
 trap - EXIT
