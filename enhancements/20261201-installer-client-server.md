@@ -131,6 +131,24 @@ The installer runs on the Linux virtual console (`TERM=linux`) and on serial con
 - `start-installer.sh` waits for the socket, then starts the client. It starts the legacy UI instead when `harvester.installer.ui=legacy` is set or the client fails to start. Exiting to a shell after F12 works as it does today.
 - The console used for the install (passed to `harv-install` as `HARVESTER_TTY` for the installed system's kernel arguments) is detected by the server as it is today, from `/sys/class/tty/console/active`.
 
+#### Licensing
+
+The compiled client contains three groups of code. This is an engineering review of what ships, not legal advice; the result needs a review by legal before the client ships in a release.
+
+| Component | Licence | Notes |
+|---|---|---|
+| Client code (`ui/installer/`) | Apache-2.0 | Same as the rest of the repository. |
+| npm packages in the bundle: `@opentui/core` 0.9.2, `@opentui/solid` 0.9.2, `solid-js` 1.9.19, `web-tree-sitter` 0.25.10, `entities` 7.0.1 | MIT, BSD-2-Clause (`entities`) | Taken from the build metafile. Only the target platform's native package is embedded. |
+| OpenTUI native library (`@opentui/core-linux-x64`, `-arm64`) | `MIT AND LGPL-2.1-or-later` | Bundles Ghostty, Yoga, Zig runtime, lcms2, stb, zlib (MIT, zlib), Wuffs and LLVM runtime parts (Apache-2.0, with the LLVM exception), libwebp (BSD-3-Clause plus Google's WebM patent grant), and a statically linked FFmpeg 9.0.2 (LGPL-2.1-or-later, GPL and nonfree parts disabled). |
+| Bun 1.4.4 runtime | MIT | Statically links JavaScriptCore and WebKit (LGPL-2) and tinycc (LGPL-2.1), plus BoringSSL, ICU, mimalloc, simdutf, highway, lsquic, SQLite and others under permissive licences. |
+
+Findings:
+
+- **FFmpeg brings patent-encumbered codecs.** The prebuilt native library contains FFmpeg's H.264 video and AAC audio decoders (MP4 demuxing for OpenTUI's video widget). The installer has no use for video. Shipping H.264 and AAC decoders raises patent licensing questions that distributions usually avoid by leaving these codecs out. The plan is to **not ship the prebuilt library**: build `libopentui` from source without the FFmpeg prefix, which upstream supports and which produces a library with video disabled, and point the client at it (embedded in the binary, or `OPENTUI_LIB_PATH`). This also removes the FFmpeg LGPL obligation. It adds Zig (0.17.1 for OpenTUI 0.9.x) to the client build stage.
+- **LGPL obligations from Bun remain.** JavaScriptCore/WebKit and tinycc are statically linked into every Bun executable. LGPL-2.x requires that recipients can modify the library and relink. Bun publishes its WebKit fork and build instructions, and the client bundle is open source, so this can be met by recording the exact Bun version and WebKit revision and offering the corresponding source, as is done for other LGPL code in the OS image.
+- **Notices.** The permissive licences (MIT, BSD, Apache-2.0, ICU, zlib, Google's patent grant) need their notices shipped. The client package installs a third-party notices file, for example under `/usr/share/licenses/harvester-installer-ui/`, generated from the npm packages, the OpenTUI native licence files and Bun's licence list.
+- **Scanning.** The FOSSA workflow scans dependency manifests. It needs to cover `ui/installer/` (or the client's dependencies must be declared manually if the Bun lockfile is not supported), and the Bun runtime and the native library's bundled components must be declared manually because they are not visible in any manifest.
+
 #### Phases
 
 1. Extract the UI-free backend from `pkg/installer/console` with no behaviour change; the gocui UI calls the new packages. Small bug fixes found during the analysis land first as separate commits.
@@ -178,7 +196,7 @@ Open questions:
 
 - Which base image to use for the Bun build stage, and how it fits the project's image sourcing rules.
 - How much ISO growth is acceptable for the client binary (about 43 MB compressed per architecture, see the spike results).
-- The OpenTUI native library bundles third-party components (FFmpeg, libwebp, Ghostty, Yoga and others) with their own licences; this needs a licence review.
+- Legal review of the licensing findings in [Licensing](#licensing), in particular removing FFmpeg by building `libopentui` from source, and the LGPL source offer for Bun's JavaScriptCore.
 - How to make the arm64 cross-build work without network access at build time (pre-fetch the Bun runtime for the target).
 - Whether the legacy UI fallback should be kept for more than one release.
 
