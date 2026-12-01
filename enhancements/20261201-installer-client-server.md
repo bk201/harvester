@@ -141,7 +141,25 @@ The installer runs on the Linux virtual console (`TERM=linux`) and on serial con
 
 #### Feasibility spike
 
-TBD: results of running a minimal OpenTUI/Solid binary on the Linux virtual console and a serial console (colours, box drawing, Esc latency, start-up delay, binary size, memory use).
+A minimal client (bordered box, text input, select list, the eight base colours, box-drawing and arrow glyphs) was built with Bun 1.4.4, `@opentui/core` and `@opentui/solid` 0.9.2 and `solid-js` 1.9.19, using `Bun.build` with the `@opentui/solid/bun-plugin` transform, `compile` and `OPENTUI_LIBC=glibc`. It was run under a pseudo-terminal in an SLES 15 SP6 container (glibc 2.38) with `TERM=linux`, with two terminal behaviours: one that answers only what the Linux console answers (DA1 and cursor position reports), and one that answers nothing, as many serial terminal programs do.
+
+| Check | Result |
+|---|---|
+| Build | `bun build --compile` works in a container for `linux-x64` and cross-compiles `linux-arm64`. The cross-compile downloads the target Bun runtime at build time. |
+| Runtime dependencies | glibc only (`libc`, `libm`, `libpthread`, `libdl`). No JavaScript runtime needed on the host. |
+| Binary size | 124 MB per architecture (about 43 MB with xz, 45 MB with zstd -19). Almost all of it is the Bun runtime; the OpenTUI native library is 8.9 MB. |
+| Memory | About 54 MB RSS at 80x25 and 128x48. |
+| Start-up | First frame after 0.06 s in both cases. A terminal that never answers capability queries does not delay start-up. |
+| Keys | Text input, arrows, Tab, F12 (`ESC [24~`), the Linux console's F1 (`ESC [[A`) and a bare Esc are all decoded. Esc reaches the app about 30 ms after it is typed. |
+| Colours | No capabilities are detected (`rgb` and `ansi256` are false), but colours are still written as 24-bit SGR (`38;2;r;g;b`); there is no 16-colour output mode. The Linux console maps these to its 8 base colours: a foreground channel counts if it is above half of the brightest channel, and a background channel counts only if it is 128 or more. The default select highlight background (`#334455`) therefore becomes black and the highlighted row disappears. With a theme that uses only pure colours (each channel 0 or at least 128, for example `#0000c0` for the highlight) the output maps correctly. |
+| Glyphs | Borders use U+2500 to U+257F, which the default console fonts include. The select list's marker `▶` (U+25B6) may be missing from the console font; it can be turned off with `showSelectionIndicator={false}`. |
+| Ignored sequences | The renderer enables mouse modes, the alternate screen, bracketed paste and synchronized output, and sends XTVERSION, DECRQM, Kitty keyboard and OSC colour queries. The Linux console ignores them. |
+
+Conclusions:
+
+- OpenTUI is usable on the Linux console and on silent serial terminals, provided the client uses a theme of pure colours and avoids glyphs outside the console font. The theme is a hard requirement, not a cosmetic one.
+- The cost is size: about 43 MB more in the compressed ISO and 124 MB more in the installed image per architecture.
+- Still to verify on a real console in a local VM booted from an ISO: the kernel's colour mapping and glyph coverage on `tty1` with the default console font, and behaviour on a serial console (`ttyS0`).
 
 ### Test plan
 
@@ -159,7 +177,9 @@ The installer only runs from the ISO, from PXE, and on an installed node's conso
 Open questions:
 
 - Which base image to use for the Bun build stage, and how it fits the project's image sourcing rules.
-- How much ISO growth is acceptable for the client binary.
+- How much ISO growth is acceptable for the client binary (about 43 MB compressed per architecture, see the spike results).
+- The OpenTUI native library bundles third-party components (FFmpeg, libwebp, Ghostty, Yoga and others) with their own licences; this needs a licence review.
+- How to make the arm64 cross-build work without network access at build time (pre-fetch the Bun runtime for the target).
 - Whether the legacy UI fallback should be kept for more than one release.
 
 Bugs found while analysing the current code, fixed separately:
