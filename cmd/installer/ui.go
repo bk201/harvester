@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 
 	"github.com/urfave/cli/v3"
 
@@ -21,9 +22,17 @@ func uiCommand() *cli.Command {
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			// The shell after an unlock is started by start-installer.sh.
-			_, err := tui.Run(ctx, cmd.String("socket"))
-			return err
+			// start-installer.sh opens a shell when this exits with 0, so
+			// only an unlock (or a cancelled reboot) may end without an
+			// error.
+			shell, err := tui.Run(ctx, cmd.String("socket"))
+			if err != nil {
+				return err
+			}
+			if !shell {
+				return errors.New("the installer UI ended without an unlock")
+			}
+			return nil
 		},
 	}
 }

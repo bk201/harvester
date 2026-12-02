@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -24,9 +25,16 @@ func Run(ctx context.Context, socket string) (bool, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	final, err := tea.NewProgram(NewModel(ctx, apiclient.NewUnix(socket)), tea.WithContext(ctx)).Run()
+	client := apiclient.NewUnix(socket)
+	final, err := tea.NewProgram(NewModel(ctx, client), tea.WithContext(ctx)).Run()
 	// The Linux console has no alternate screen: clear the last frame.
 	fmt.Print(clearScreen)
+	// Give the lease up, so the next client does not wait for it to expire.
+	if client.LeaseToken() != "" {
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		_ = client.ReleaseLease(releaseCtx)
+		cancel()
+	}
 	if err != nil {
 		return false, err
 	}

@@ -209,6 +209,10 @@ func TestInstallScreen(t *testing.T) {
 	assert.Contains(t, view, "The system will reboot")
 	assert.Contains(t, view, "Ctrl+C cancel the reboot")
 	assertConsoleGlyphs(t, view)
+
+	next, cmd := m.Update(cancelRebootMsg{})
+	require.NotNil(t, cmd)
+	assert.True(t, next.(Model).Shell, "cancelling the reboot opens a shell")
 }
 
 func TestDashboard(t *testing.T) {

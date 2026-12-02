@@ -273,8 +273,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case cancelRebootMsg:
 		if msg.err != nil {
 			m.err = msg.err.Error()
+			return m, nil
 		}
-		return m, nil
+		// As in the legacy console, cancelling the reboot leaves the
+		// installer for a shell.
+		m.Shell = true
+		return m, tea.Quit
 	case tea.KeyPressMsg:
 		return m.onKey(msg)
 	}
@@ -557,7 +561,7 @@ func (m Model) installView() (string, string, string) {
 		status = styleOK.Render("Installation completed. The reboot was cancelled.")
 	case m.install.RebootPending:
 		status = styleOK.Render("Installation completed. The system will reboot.")
-		hints = "Ctrl+C cancel the reboot · ↑/↓ scroll the log"
+		hints = "Ctrl+C cancel the reboot and open a shell · ↑/↓ scroll the log"
 	case m.install.Phase == v1.InstallSucceeded:
 		status = styleOK.Render("Installation completed.")
 	}
