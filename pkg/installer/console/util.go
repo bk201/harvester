@@ -460,6 +460,22 @@ func saveElementalConfig(obj interface{}) (string, string, error) {
 	return ElementalConfigDir, elementalConfigFile, nil
 }
 
+// additionalKernelArguments returns the extra kernel arguments for the
+// installed system: multipath=off unless external storage is enabled,
+// followed by the user's arguments. They are passed to harv-install in
+// one variable; if the variable were set twice, only the last value
+// would reach the command.
+func additionalKernelArguments(hvstConfig *config.HarvesterConfig) string {
+	var args []string
+	if !hvstConfig.OS.ExternalStorage.Enabled {
+		args = append(args, multipathOff)
+	}
+	if hvstConfig.OS.AdditionalKernelArguments != "" {
+		args = append(args, hvstConfig.OS.AdditionalKernelArguments)
+	}
+	return strings.Join(args, " ")
+}
+
 func saveTemp(obj interface{}, prefix string) (string, error) {
 	tempFile, err := os.CreateTemp("/tmp", fmt.Sprintf("%s.", prefix))
 	if err != nil {
@@ -550,11 +566,8 @@ func doInstall(g *gocui.Gui, hvstConfig *config.HarvesterConfig, webhooks Render
 		env = append(env, fmt.Sprintf("HARVESTER_DATA_DISK=%s", hvstConfig.DataDisk))
 	}
 
-	if !hvstConfig.OS.ExternalStorage.Enabled {
-		env = append(env, fmt.Sprintf("HARVESTER_ADDITIONAL_KERNEL_ARGUMENTS=%s", multipathOff))
-	}
-	if hvstConfig.OS.AdditionalKernelArguments != "" {
-		env = append(env, fmt.Sprintf("HARVESTER_ADDITIONAL_KERNEL_ARGUMENTS=%s", hvstConfig.OS.AdditionalKernelArguments))
+	if args := additionalKernelArguments(hvstConfig); args != "" {
+		env = append(env, fmt.Sprintf("HARVESTER_ADDITIONAL_KERNEL_ARGUMENTS=%s", args))
 	}
 
 	// when WipeAllDisks is enabled then find all non installation disks with COS_ prefixed labels

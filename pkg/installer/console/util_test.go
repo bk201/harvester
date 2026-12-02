@@ -74,6 +74,28 @@ func TestRoleSetupLonghornDefaultDiskLabel(t *testing.T) {
 	}
 }
 
+func TestAdditionalKernelArguments(t *testing.T) {
+	testCases := []struct {
+		name            string
+		externalStorage bool
+		userArgs        string
+		want            string
+	}{
+		{name: "defaults", want: "multipath=off"},
+		{name: "user arguments keep multipath=off", userArgs: "console=ttyS0 quiet", want: "multipath=off console=ttyS0 quiet"},
+		{name: "external storage", externalStorage: true, want: ""},
+		{name: "external storage with user arguments", externalStorage: true, userArgs: "quiet", want: "quiet"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := config.NewHarvesterConfig()
+			c.OS.ExternalStorage.Enabled = tc.externalStorage
+			c.OS.AdditionalKernelArguments = tc.userArgs
+			assert.Equal(t, tc.want, additionalKernelArguments(c))
+		})
+	}
+}
+
 func TestGetSSHKeysFromURL(t *testing.T) {
 	testCases := []struct {
 		name         string
