@@ -70,9 +70,9 @@ There are no changes to Harvester's Kubernetes API or CRDs. The installer gets a
 | Operations | `POST /v1/operations/apply-network`, `POST /v1/operations/check-ntp`, `POST /v1/operations/vip-dhcp`, `GET /v1/operations/{id}`, `GET /v1/operations/{id}/events` |
 | Install | `POST /v1/install`, `GET /v1/install`, `GET /v1/install/events` (log and status), `POST /v1/install/cancel-reboot` |
 | Dashboard | `GET /v1/dashboard`, `GET /v1/dashboard/events`, `POST /v1/console/unlock` |
-| Wizard (with the client, not built yet) | `GET /v1/wizard` (ordered step list for the mode and role), `POST /v1/wizard/steps/{step}` (validate a step, returning field-keyed errors) |
+| Wizard | `GET /v1/wizard` (ordered step list for the mode and role), `GET /v1/wizard/steps/{step}`, `POST /v1/wizard/steps/{step}` (check a step and apply it, returning field-keyed errors, the next step, or an operation for steps that change the live system; with `preview`, return the step's fields for the values given without applying them) |
 
-Only one client at a time holds the session lease and may change the session; it renews the 60-second lease with its token and sends the token in the `X-Installer-Lease` header. Other clients can read and follow events. `PATCH /v1/config` rejects unknown fields and keeps the current value of secrets sent back masked. Operations change the live system in the background and report through their event stream. Events have increasing IDs; the server keeps the last 50000, so a client that connects late or reconnects with `Last-Event-ID` gets what it missed. The install runs on a copy of the draft config and runs once per server start, as in the console. Without a user interface, `harvester-installer ctl` drives the same API.
+Only one client at a time holds the session lease and may change the session; it renews the 60-second lease with its token and sends the token in the `X-Installer-Lease` header. Other clients can read and follow events. The server describes each wizard step as a list of fields (text, password, select, multi-select) with labels, options and notes, so the client only lays them out; a select marked `preview` asks the server for the step again when it changes, because it shows or hides other fields (for example the static VIP address). `PATCH /v1/config` rejects unknown fields and keeps the current value of secrets sent back masked. Operations change the live system in the background and report through their event stream. Events have increasing IDs; the server keeps the last 50000, so a client that connects late or reconnects with `Last-Event-ID` gets what it missed. The install runs on a copy of the draft config and runs once per server start, as in the console. Without a user interface, `harvester-installer ctl` drives the same API.
 
 ## Design
 
@@ -203,7 +203,7 @@ Conclusions:
 
 - Unit tests for the new Go packages, including install-engine tests with a fake command runner that check the event sequence and the environment passed to `harv-install`.
 - HTTP handler tests with fake host operations, and tests for the event stream.
-- Client tests: the Bubble Tea models are driven with key messages against a fake API client, and the rendered views are compared with golden files at 80x24.
+- Client tests: the Bubble Tea models are driven with key messages against a fake API client, and every screen is checked to fit in 80x24.
 - A check that no client view uses Bold with a bright colour, a bright background, underline, italic, or a glyph outside the console font.
 - Install tests in local VMs: create, join, install binaries only, configure an installed node, automatic install with a `config_url`, dashboard and F12 to shell, the legacy fallback, on both the VGA console and a serial console. The existing `install-test.yaml` workflow covers the automatic install path.
 
@@ -229,6 +229,7 @@ Bugs found while analysing the current code, fixed separately:
 - The cluster token is written to the installer log.
 - `setup-installer.sh` quotes the globs it uses to remove getty units, so they never match.
 - On a serial console, kernel messages (for example SELinux audit messages) are printed over the installer, because `setterm --msg off` only works on virtual terminals.
+- The dashboard logs a failed VIP lookup with the error as the format string, so the log shows `%!(EXTRA string=)` instead of the cause.
 
 Known gaps kept as they are for now:
 
