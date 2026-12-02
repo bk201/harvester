@@ -226,43 +226,45 @@ func showDiskPage(c *Console) error {
 	return showNext(c, panelsToShow...)
 }
 
-func diskPageVisiblePanels(install config.Install, diskCount int) []string {
-	if install.Role == config.RoleWitness {
-		return []string{diskPanel}
-	}
+// diskFieldPanels maps the fields of the disk step to their panels.
+var diskFieldPanels = map[session.DiskField]string{
+	session.DiskFieldInstallationDisk:        diskPanel,
+	session.DiskFieldSkipLonghornDefaultDisk: skipLonghornDefaultDiskPanel,
+	session.DiskFieldDataDisk:                dataDiskPanel,
+	session.DiskFieldPersistentSize:          persistentSizePanel,
+}
 
-	panels := []string{diskPanel, skipLonghornDefaultDiskPanel}
-	if diskCount > 1 && !install.SkipLonghornDefaultDisk {
-		panels = append(panels, dataDiskPanel)
-	}
-	if !install.SkipLonghornDefaultDisk && (diskCount == 1 || install.DataDisk == install.Device) {
-		panels = append(panels, persistentSizePanel)
+func diskPanels(fields []session.DiskField) []string {
+	panels := make([]string, 0, len(fields))
+	for _, field := range fields {
+		panels = append(panels, diskFieldPanels[field])
 	}
 	return panels
 }
 
-type diskPage struct {
-	panels []string
-	note   string
-}
-
-func diskPageState(install config.Install, diskCount int) diskPage {
-	state := diskPage{panels: diskPageVisiblePanels(install, diskCount)}
-	if install.Role == config.RoleWitness {
-		return state
-	}
-	if install.SkipLonghornDefaultDisk {
-		state.note = skipLonghornNote
-	} else if slices.Contains(state.panels, persistentSizePanel) {
-		state.note = persistentSizeNote
-	} else {
-		state.note = createLonghornNote
-	}
-	return state
+func diskPageVisiblePanels(install config.Install, diskCount int) []string {
+	return diskPanels(session.DiskFields(install, diskCount))
 }
 
 func refreshDataDiskOptions(install config.Install, diskCount int) bool {
-	return slices.Contains(diskPageVisiblePanels(install, diskCount), dataDiskPanel)
+	return session.DataDiskShown(install, diskCount)
+}
+
+// diskNote explains what the current disk choices do to the installation disk.
+func diskNote(install config.Install, diskCount int) string {
+	return session.DiskPageState(install, diskCount).Note
+}
+
+// diskReviewPanels shows dependent fields while keeping the changed selector focused.
+func diskReviewPanels(install config.Install, diskCount int) []string {
+	return diskPanels(session.DiskReviewFields(install, diskCount))
+}
+
+func nextPanelAfterDataDiskSelection(installationDisk, dataDisk string) string {
+	if field := session.NextFieldAfterDataDiskSelection(installationDisk, dataDisk); field != "" {
+		return diskFieldPanels[field]
+	}
+	return ""
 }
 
 // layoutDiskPage stacks the visible disk fields from the top without gaps left
@@ -284,59 +286,6 @@ func layoutDiskPage(c *Console, diskCount int) error {
 		relocate(validatorElem, 3)
 	}
 	return nil
-}
-
-// diskNote explains what the current disk choices do to the installation disk.
-func diskNote(install config.Install, diskCount int) string {
-	return diskPageState(install, diskCount).note
-}
-
-// diskReviewPanels shows dependent fields while keeping the changed selector focused.
-func diskReviewPanels(install config.Install, diskCount int) []string {
-	visible := diskPageVisiblePanels(install, diskCount)
-	if len(visible) <= 2 {
-		return []string{skipLonghornDefaultDiskPanel}
-	}
-	return append(visible[2:], skipLonghornDefaultDiskPanel)
-}
-
-func joinNeedsDiskSelection(installed bool) bool {
-	return !installed
-}
-
-func restoredDataDisk(previousDataDisk, installationDisk string) string {
-	if previousDataDisk != "" {
-		return previousDataDisk
-	}
-	return installationDisk
-}
-
-func nextPanelAfterDataDiskSelection(installationDisk, dataDisk string) string {
-	if installationDisk == dataDisk {
-		return persistentSizePanel
-	}
-	return ""
-}
-
-func dataDisksForLonghornDefaultDiskSelection(wasSkipping, isSkipping bool, currentDataDisk, rememberedDataDisk, installationDisk string) (string, string) {
-	if isSkipping {
-		if !wasSkipping {
-			rememberedDataDisk = currentDataDisk
-		}
-		return "", rememberedDataDisk
-	}
-	if wasSkipping {
-		return restoredDataDisk(rememberedDataDisk, installationDisk), rememberedDataDisk
-	}
-	return currentDataDisk, rememberedDataDisk
-}
-
-func requiresPersistentSizeValidation(install config.Install) bool {
-	return install.Role != config.RoleWitness && !install.SkipLonghornDefaultDisk
-}
-
-func diskSelectionCompleteAfterInstallationDiskConfirmation(install config.Install) bool {
-	return install.Role == config.RoleWitness || install.SkipLonghornDefaultDisk
 }
 
 func calculateDefaultPersistentSize(dev string) (string, error) {
@@ -368,7 +317,7 @@ func presetConfigDisks(c *Console, diskOpts []widgets.Option) {
 		c.config.Install.Device = diskOpts[0].Value
 	}
 	if c.config.Install.DataDisk == "" && !c.config.Install.SkipLonghornDefaultDisk {
-		c.config.Install.DataDisk = restoredDataDisk(lastDataDisk, c.config.Install.Device)
+		c.config.Install.DataDisk = session.RestoredDataDisk(lastDataDisk, c.config.Install.Device)
 	}
 }
 
@@ -434,7 +383,7 @@ func addDiskPanel(c *Console) error {
 			return err
 		}
 		diskCount := len(diskOptionsCache.getAllValidDiskOptions())
-		if err := c.setContentByName(diskNotePanel, diskPageState(c.config.Install, diskCount).note); err != nil {
+		if err := c.setContentByName(diskNotePanel, diskNote(c.config.Install, diskCount)); err != nil {
 			return err
 		}
 		return setPageTitle()
@@ -452,7 +401,7 @@ func addDiskPanel(c *Console) error {
 		if err := dataDiskV.SetData(c.config.Install.DataDisk); err != nil {
 			return err
 		}
-		return c.setContentByName(diskNotePanel, createLonghornNote)
+		return c.setContentByName(diskNotePanel, session.DiskNoteCreateLonghorn)
 	}
 	c.AddElement(dataDiskPanel, dataDiskV)
 
@@ -477,7 +426,7 @@ func addDiskPanel(c *Console) error {
 			}
 		}
 		diskCount := len(diskOptionsCache.getAllValidDiskOptions())
-		return c.setContentByName(diskNotePanel, diskPageState(c.config.Install, diskCount).note)
+		return c.setContentByName(diskNotePanel, diskNote(c.config.Install, diskCount))
 	}
 	c.AddElement(skipLonghornDefaultDiskPanel, skipLonghornDefaultDiskV)
 
@@ -508,7 +457,7 @@ func addDiskPanel(c *Console) error {
 			}
 			persistentSizeV.Value = defaultValue
 		}
-		if err := c.setContentByName(diskNotePanel, persistentSizeNote); err != nil {
+		if err := c.setContentByName(diskNotePanel, session.DiskNotePersistentSize); err != nil {
 			return err
 		}
 		return nil
@@ -595,7 +544,7 @@ func addDiskPanel(c *Console) error {
 		return true, nil
 	}
 	validatePersistentPartitionSize := func(persistentSize string) (bool, error) {
-		if !requiresPersistentSizeValidation(c.config.Install) {
+		if !session.RequiresPersistentSizeValidation(c.config.Install) {
 			return true, nil
 		}
 
@@ -627,7 +576,7 @@ func addDiskPanel(c *Console) error {
 			if err := dataDiskV.SetData(""); err != nil {
 				return err
 			}
-		} else if requiresPersistentSizeValidation(c.config.Install) {
+		} else if session.RequiresPersistentSizeValidation(c.config.Install) {
 			// Make sure the persistent partition size is in the correct size.
 			// Do NOT allow proceeding to next field.
 			if valid, err := validatePersistentPartitionSize(c.config.Install.PersistentPartitionSize); !valid || err != nil {
@@ -674,7 +623,7 @@ func addDiskPanel(c *Console) error {
 
 		wasSkipping := c.config.Install.SkipLonghornDefaultDisk
 		c.config.Install.SkipLonghornDefaultDisk = selected == "true"
-		c.config.Install.DataDisk, lastDataDisk = dataDisksForLonghornDefaultDiskSelection(
+		c.config.Install.DataDisk, lastDataDisk = session.DataDisksForLonghornDefaultDiskSelection(
 			wasSkipping,
 			c.config.Install.SkipLonghornDefaultDisk,
 			c.config.Install.DataDisk,
@@ -755,7 +704,7 @@ func addDiskPanel(c *Console) error {
 		}
 		c.config.Install.Device = device
 		diskCount := len(diskOptionsCache.getAllValidDiskOptions())
-		state := diskPageState(c.config.Install, diskCount)
+		state := session.DiskPageState(c.config.Install, diskCount)
 		if err := layoutDiskPage(c, diskCount); err != nil {
 			return err
 		}
@@ -764,14 +713,14 @@ func addDiskPanel(c *Console) error {
 				return err
 			}
 		}
-		if slices.Contains(state.panels, persistentSizePanel) {
+		if slices.Contains(state.Fields, session.DiskFieldPersistentSize) {
 			if err := showNext(c, persistentSizePanel); err != nil {
 				return err
 			}
 		} else {
 			c.CloseElements(persistentSizePanel)
 		}
-		if err := c.setContentByName(diskNotePanel, state.note); err != nil {
+		if err := c.setContentByName(diskNotePanel, state.Note); err != nil {
 			return err
 		}
 
@@ -902,7 +851,7 @@ func addDiskPanel(c *Console) error {
 				if err := updateValidatorMessage(""); err != nil {
 					return err
 				}
-				if err := c.setContentByName(diskNotePanel, createLonghornNote); err != nil {
+				if err := c.setContentByName(diskNotePanel, session.DiskNoteCreateLonghorn); err != nil {
 					return err
 				}
 				return showNext(c, dataDiskPanel)
@@ -910,7 +859,7 @@ func addDiskPanel(c *Console) error {
 			if err := updateValidatorMessage(""); err != nil {
 				return err
 			}
-			if err := c.setContentByName(diskNotePanel, createLonghornNote); err != nil {
+			if err := c.setContentByName(diskNotePanel, session.DiskNoteCreateLonghorn); err != nil {
 				return err
 			}
 			return showNext(c, skipLonghornDefaultDiskPanel)
@@ -948,7 +897,7 @@ func addDiskPanel(c *Console) error {
 			if len(diskOpts) > 1 && disk != dataDisk {
 				return showNext(c, dataDiskPanel)
 			}
-			if err := c.setContentByName(diskNotePanel, persistentSizeNote); err != nil {
+			if err := c.setContentByName(diskNotePanel, session.DiskNotePersistentSize); err != nil {
 				return err
 			}
 			return showNext(c, persistentSizePanel)
