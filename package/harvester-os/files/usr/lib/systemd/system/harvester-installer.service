@@ -1,0 +1,13 @@
+[Unit]
+Description=Harvester installer API server
+# Not enabled: the installer console started by setup-installer.sh wants
+# this unit, so it runs only when the installer does.
+After=systemd-user-sessions.service
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/rancher/installer/env
+Environment=HOME=/root
+ExecStart=/usr/bin/harvester-installer serve
+Restart=on-failure
+RestartSec=5s
