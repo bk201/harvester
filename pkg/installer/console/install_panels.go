@@ -72,8 +72,6 @@ func (c *Console) layoutInstall(_ *gocui.Gui) error {
 			initPanel = preflightCheckPanel
 		}
 
-		c.config.OS.Modules = []string{"kvm", "vhost_net"}
-
 		var startInstall bool
 		startInstall, err = session.ApplyBootConfig(c.config, sessionState, host.IsFirstConsoleTTY)
 		if err != nil {

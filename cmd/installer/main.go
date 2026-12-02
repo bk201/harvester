@@ -27,6 +27,8 @@ Executes the Harvester installer if no command is specified.`,
 		},
 
 		Commands: []*cli.Command{
+			serveCommand(),
+			ctlCommand(),
 			{
 				Name:  "generate-network-config",
 				Usage: "Generate NetworkManager connection profiles",

@@ -151,17 +151,19 @@ func LoadInstalledConfig() (*config.HarvesterConfig, error) {
 	return conf, nil
 }
 
-// ApplyBootConfig merges the configs given at boot into cfg: the cloud-init
-// user data on a node that is installed but not configured, and the
-// harvester.* kernel parameters. It returns true when the install should
-// start without the wizard: for an automatic configuration of an installed
-// node, or for an automatic install on the first console. Merging the
-// kernel parameters can fail; the error is returned and cfg is then
-// incomplete. Other errors are logged. firstConsole reports whether this
-// installer runs on the first console; it is only called for an automatic
-// install, which starts on the first console only.
+// ApplyBootConfig sets the default kernel modules and merges the configs
+// given at boot into cfg: the cloud-init user data on a node that is
+// installed but not configured, and the harvester.* kernel parameters. It
+// returns true when the install should start without the wizard: for an
+// automatic configuration of an installed node, or for an automatic install
+// on the first console. Merging the kernel parameters can fail; the error is
+// returned and cfg is then incomplete. Other errors are logged.
+// firstConsole reports whether this installer runs on the first console; it
+// is only called for an automatic install, which starts on the first
+// console only.
 func ApplyBootConfig(cfg *config.HarvesterConfig, st *State, firstConsole func() bool) (bool, error) {
 	startInstall := false
+	cfg.OS.Modules = []string{"kvm", "vhost_net"}
 
 	// if already installed then lets check if cloud init allows us to provision
 	if st.AlreadyInstalled {
