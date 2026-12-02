@@ -4,3 +4,9 @@ stages:
     - name: "disable avahi-daemon"
       systemctl:
         disable: [avahi-daemon]
+    # The unit is bound to the guest agent's virtio port, so it only starts
+    # when the hypervisor provides one.
+    - name: "enable qemu-guest-agent on the live ISO"
+      if: 'grep -q "root=live:" /proc/cmdline'
+      systemctl:
+        enable: [qemu-guest-agent]
