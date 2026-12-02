@@ -69,11 +69,13 @@ docker run --privileged ${MK_DOCKER_RUN_OPTS_TTY} \
     ${MK_ISO_BUILDER_IMAGE} \
     bash -c 'trap "chown -R \"\${MK_HOST_UID}:\${MK_HOST_GID}\" dist/artifacts" EXIT; ./scripts/build-iso'
 
+# Small, and scripts/package-harvester-repo removes and recreates the
+# directory, which a bind mount point would not allow. Copy it before the
+# staging directory is removed: docker cp mounts the container's volumes,
+# and the daemon recreates a missing bind mount source as root.
+docker cp "${CONTAINER_NAME}:${WORKDIR}/dist/harvester-cluster-repo" "${TOP_DIR}/dist/"
 find "${STAGING_DIR}" -mindepth 1 -maxdepth 1 -exec mv -f -t "${TOP_DIR}/dist/artifacts/" {} +
 rmdir "${STAGING_DIR}"
-# Small, and scripts/package-harvester-repo removes and recreates the
-# directory, which a bind mount point would not allow.
-docker cp "${CONTAINER_NAME}:${WORKDIR}/dist/harvester-cluster-repo" "${TOP_DIR}/dist/"
 
 trap - EXIT
 docker rm -v "${CONTAINER_NAME}" >/dev/null
