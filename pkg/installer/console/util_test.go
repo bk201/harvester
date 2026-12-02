@@ -2,7 +2,6 @@ package console
 
 import (
 	"bytes"
-	"errors"
 	"net"
 	"os"
 	"strings"
@@ -119,63 +118,6 @@ func TestSaveTempDoesNotLogSecrets(t *testing.T) {
 func TestGetHStatus(t *testing.T) {
 	s := getHarvesterStatus()
 	t.Log(s)
-}
-
-func TestGetFormattedServerURL(t *testing.T) {
-	testCases := []struct {
-		Name   string
-		input  string
-		output string
-		err    error
-	}{
-		{
-			Name:   "ip",
-			input:  "1.2.3.4",
-			output: "https://1.2.3.4:443",
-			err:    nil,
-		},
-		{
-			Name:   "domain name",
-			input:  "example.org",
-			output: "https://example.org:443",
-			err:    nil,
-		},
-		{
-			Name:   "ip without port and scheme",
-			input:  "1.1.1.1",
-			output: "https://1.1.1.1:443",
-			err:    nil,
-		},
-		{
-			Name:   "domain without port and scheme",
-			input:  "abc.org",
-			output: "https://abc.org:443",
-			err:    nil,
-		},
-		{
-			Name:   "custom port",
-			input:  "1.2.3.4:555",
-			output: "",
-			err:    errors.New("currently non-443 port are not allowed"),
-		},
-		{
-			Name:   "ip with path",
-			input:  "1.2.3.4/",
-			output: "",
-			err:    errors.New("path is not allowed in management address: /"),
-		},
-		{
-			Name:   "domain with path",
-			input:  "abc.org/test/abc",
-			output: "",
-			err:    errors.New("path is not allowed in management address: /test/abc"),
-		},
-	}
-	for _, testCase := range testCases {
-		got, err := getFormattedServerURL(testCase.input)
-		assert.Equal(t, testCase.output, got)
-		assert.Equal(t, testCase.err, err)
-	}
 }
 
 func TestF(t *testing.T) {

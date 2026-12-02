@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +15,6 @@ import (
 	"time"
 
 	"github.com/jroimartin/gocui"
-	"github.com/pkg/errors"
 	yipSchema "github.com/rancher/yip/pkg/schema"
 	"github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v3"
@@ -43,46 +41,11 @@ You can see the full installation log by:
   - Login with user "rancher" (password is "rancher").
   - Run the command: sudo less %s.
 `
-	https = "https://"
 
 	ElementalConfigDir  = "/tmp/elemental"
 	ElementalConfigFile = "config.yaml"
 	multipathOff        = "multipath=off"
 )
-
-func getFormattedServerURL(addr string) (string, error) {
-	if addr == "" {
-		return "", errors.New("management address cannot be empty")
-	}
-	addr = strings.TrimSpace(addr)
-
-	realAddr := addr
-	if !strings.HasPrefix(addr, https) {
-		realAddr = https + addr
-	}
-	parsedURL, err := url.ParseRequestURI(realAddr)
-	if err != nil {
-		return "", fmt.Errorf("%s is invalid", addr)
-	}
-
-	host := parsedURL.Hostname()
-	if checkIP(host) != nil && checkDomain(host) != nil {
-		return "", fmt.Errorf("%s is not a valid ip/domain", addr)
-	}
-
-	if parsedURL.Path != "" {
-		return "", fmt.Errorf("path is not allowed in management address: %s", parsedURL.Path)
-	}
-
-	port := parsedURL.Port()
-	if port == "" {
-		parsedURL.Host += ":443"
-	} else if port != "443" {
-		return "", fmt.Errorf("currently non-443 port are not allowed")
-	}
-
-	return parsedURL.String(), nil
-}
 
 func getServerURLFromRancherdConfig(data []byte) (string, error) {
 	rancherdConf := make(map[string]interface{})
@@ -482,35 +445,6 @@ func retryRemoteConfig(configURL string, g *gocui.Gui) (*config.HarvesterConfig,
 	return harvestCfg, nil
 }
 
-func validateDiskSize(devPath string, single bool) error {
-	diskSizeBytes, err := util.GetDiskSizeBytes(devPath)
-	if err != nil {
-		return err
-	}
-
-	limit := config.SingleDiskMinSizeGiB
-	if !single {
-		limit = config.MultipleDiskMinSizeGiB
-	}
-	if util.ByteToGi(diskSizeBytes) < limit {
-		return fmt.Errorf("installation disk size is too small. Minimum %dGi is required", limit)
-	}
-
-	return nil
-}
-
-func validateDataDiskSize(devPath string) error {
-	diskSizeBytes, err := util.GetDiskSizeBytes(devPath)
-	if err != nil {
-		return err
-	}
-	if util.ByteToGi(diskSizeBytes) < config.HardMinDataDiskSizeGiB {
-		return fmt.Errorf("data disk size is too small. Minimum %dGi is required", config.HardMinDataDiskSizeGiB)
-	}
-
-	return nil
-}
-
 func createVerticalLocator(c *Console) func(elem widgets.Element, height int) {
 	maxX, maxY := c.Gui.Size()
 	lastY := maxY / 8
@@ -828,4 +762,17 @@ func (d *DiskOptionsCache) getWipeDisksOptions(hvstConfig *config.HarvesterConfi
 		}
 	}
 	return filterDisks
+}
+
+// listValidDiskPaths refreshes the disk options cache and returns the
+// paths of the disks, for validate.ConfigValidator.
+func listValidDiskPaths() ([]string, error) {
+	if err := diskOptionsCache.refresh(); err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, option := range diskOptionsCache.getAllValidDiskOptions() {
+		paths = append(paths, option.Value)
+	}
+	return paths, nil
 }

@@ -1,10 +1,11 @@
-package console
+package validate
 
 import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,6 +20,8 @@ import (
 	"github.com/harvester/harvester/pkg/installer/host"
 	"github.com/harvester/harvester/pkg/installer/util"
 )
+
+const https = "https://"
 
 const validTokenChars = "[a-zA-Z0-9 !\"#$%&'()*+,-./:;<=>?@^_`{|}~[\\]\\\\]"
 
@@ -47,8 +50,9 @@ var (
 	ErrMsgForceMBROnLargeDisk          = "disk size too large for MBR partitioning table"
 	ErrMsgForceMBROnUEFI               = "cannot force MBR on UEFI system"
 
-	ErrMsgNetworkMethodUnknown = "unknown network method"
-	ErrMsgVipModeUnknown       = "unknown vip mode"
+	ErrMsgNetworkMethodUnknown       = "unknown network method"
+	ErrMsgVLANShouldBeANumberInRange = "VLAN ID should be a number 1 ~ 4094."
+	ErrMsgVipModeUnknown             = "unknown vip mode"
 
 	ErrMsgSystemSettingsUnknown = "unknown system settings: %s"
 
@@ -61,11 +65,31 @@ var (
 	ErrContainerdRegistrySettingNotValidJSON = "could not parse containerd-registry as JSON"
 )
 
-type ValidatorInterface interface {
+type Validator interface {
 	Validate(cfg *config.HarvesterConfig) error
 }
 
-type ConfigValidator struct{}
+// ConfigValidator validates a Harvester config against the host.
+type ConfigValidator struct {
+	// ListDisks returns the paths of the disks that can be used for the
+	// installation. Defaults to host.ListDisks.
+	ListDisks func() ([]string, error)
+}
+
+func (v ConfigValidator) listDisks() ([]string, error) {
+	if v.ListDisks != nil {
+		return v.ListDisks()
+	}
+	disks, _, err := host.ListDisks()
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, 0, len(disks))
+	for _, disk := range disks {
+		paths = append(paths, disk.Path)
+	}
+	return paths, nil
+}
 
 func prettyError(errMsg string, value string) error {
 	return errors.Errorf("%s: %s", errMsg, value)
@@ -101,7 +125,7 @@ func checkInterface(iface config.NetworkInterface) error {
 	return prettyError(ErrMsgInterfaceNotFound, iface.Name)
 }
 
-func checkDevice(cfg *config.HarvesterConfig) error {
+func checkDevice(cfg *config.HarvesterConfig, listDisks func() ([]string, error)) error {
 	installDisk := cfg.Install.Device
 	dataDisk := cfg.Install.DataDisk
 
@@ -123,15 +147,15 @@ func checkDevice(cfg *config.HarvesterConfig) error {
 		}
 	}
 
-	// Check against the latest refreshed disk options cache
-	if err := diskOptionsCache.refresh(); err != nil {
+	// Check against the current list of disks
+	disks, err := listDisks()
+	if err != nil {
 		return err
 	}
-	options := diskOptionsCache.getAllValidDiskOptions()
 
 	deviceFound := false
-	for _, option := range options {
-		if targetDevice == option.Value {
+	for _, disk := range disks {
+		if targetDevice == disk {
 			deviceFound = true
 			break
 		}
@@ -145,19 +169,19 @@ func checkDevice(cfg *config.HarvesterConfig) error {
 	}
 
 	if cfg.Install.Role == config.RoleWitness {
-		if err := validateDiskSize(installDisk, false); err != nil {
+		if err := DiskSize(installDisk, false); err != nil {
 			return prettyError(ErrMsgDeviceTooSmall, installDisk)
 		}
 	} else if dataDisk == installDisk || dataDisk == "" {
 		single := !cfg.Install.SkipLonghornDefaultDisk
-		if err := validateDiskSize(installDisk, single); err != nil {
+		if err := DiskSize(installDisk, single); err != nil {
 			return prettyError(ErrMsgDeviceTooSmall, installDisk)
 		}
 	} else {
-		if err := validateDiskSize(installDisk, false); err != nil {
+		if err := DiskSize(installDisk, false); err != nil {
 			return prettyError(ErrMsgDeviceTooSmall, installDisk)
 		}
-		if err := validateDataDiskSize(dataDisk); err != nil {
+		if err := DataDiskSize(dataDisk); err != nil {
 			return prettyError(ErrMsgDeviceTooSmall, dataDisk)
 		}
 	}
@@ -165,7 +189,7 @@ func checkDevice(cfg *config.HarvesterConfig) error {
 	return nil
 }
 
-func checkStaticRequiredString(field, value string) error {
+func RequiredString(field, value string) error {
 	if len(value) == 0 {
 		return fmt.Errorf("must specify %s in static method", field)
 	}
@@ -179,14 +203,14 @@ func checkDomain(domain string) error {
 	return nil
 }
 
-func checkIP(addr string) error {
+func IP(addr string) error {
 	if ip := net.ParseIP(addr); ip == nil || ip.To4() == nil {
 		return fmt.Errorf("%s is not a valid IP address", addr)
 	}
 	return nil
 }
 
-func checkMTU(mtu int) error {
+func MTU(mtu int) error {
 	// Treat 0 as default value
 	if mtu == 0 {
 		return nil
@@ -206,9 +230,9 @@ func checkHwAddr(hwAddr string) error {
 	return nil
 }
 
-func checkIPList(ipList []string) error {
+func IPList(ipList []string) error {
 	for _, ip := range ipList {
-		if err := checkIP(ip); err != nil {
+		if err := IP(ip); err != nil {
 			return err
 		}
 	}
@@ -242,25 +266,25 @@ func checkNetworks(network config.Network, dnsServers []string) error {
 	case config.NetworkMethodDHCP, config.NetworkMethodNone, "":
 		return nil
 	case config.NetworkMethodStatic:
-		if err := checkStaticRequiredString("ip", network.IP); err != nil {
+		if err := RequiredString("ip", network.IP); err != nil {
 			return err
 		}
-		if err := checkIP(network.IP); err != nil {
+		if err := IP(network.IP); err != nil {
 			return err
 		}
-		if err := checkStaticRequiredString("subnetMask", network.SubnetMask); err != nil {
+		if err := RequiredString("subnetMask", network.SubnetMask); err != nil {
 			return err
 		}
-		if err := checkIP(network.SubnetMask); err != nil {
+		if err := IP(network.SubnetMask); err != nil {
 			return err
 		}
-		if err := checkStaticRequiredString("gateway", network.Gateway); err != nil {
+		if err := RequiredString("gateway", network.Gateway); err != nil {
 			return err
 		}
-		if err := checkIP(network.Gateway); err != nil {
+		if err := IP(network.Gateway); err != nil {
 			return err
 		}
-		if err := checkMTU(network.MTU); err != nil {
+		if err := MTU(network.MTU); err != nil {
 			return err
 		}
 	default:
@@ -271,7 +295,7 @@ func checkNetworks(network config.Network, dnsServers []string) error {
 }
 
 func checkVip(vip, vipHwAddr, vipMode string) error {
-	if err := checkIP(vip); err != nil {
+	if err := IP(vip); err != nil {
 		return err
 	}
 
@@ -305,7 +329,7 @@ func checkForceMBR(device string) error {
 	return nil
 }
 
-func checkToken(token string) error {
+func Token(token string) error {
 	pattern := regexp.MustCompile("^" + validTokenChars + "+$")
 	if !pattern.MatchString(token) {
 		return errors.Errorf(
@@ -381,7 +405,7 @@ func (v ConfigValidator) Validate(cfg *config.HarvesterConfig) error {
 		return errors.Errorf("invalid hostname. A lowercase RFC 1123 subdomain must consist of lower case alphanumeric characters, '-' or '.'")
 	}
 
-	if err := diskChecks(cfg); err != nil {
+	if err := diskChecks(cfg, v.listDisks); err != nil {
 		return err
 	}
 
@@ -394,7 +418,7 @@ func (v ConfigValidator) Validate(cfg *config.HarvesterConfig) error {
 			return err
 		}
 
-		if err := checkToken(cfg.Token); err != nil {
+		if err := Token(cfg.Token); err != nil {
 			return err
 		}
 	}
@@ -415,7 +439,9 @@ func (v ConfigValidator) Validate(cfg *config.HarvesterConfig) error {
 	return nil
 }
 
-func commonCheck(cfg *config.HarvesterConfig) error {
+// alreadyInstalled is true when Harvester is installed and only needs to be
+// configured.
+func commonCheck(cfg *config.HarvesterConfig, alreadyInstalled bool) error {
 	// modes
 	switch mode := cfg.Install.Mode; mode {
 	case config.ModeUpgrade, config.ModeInstall:
@@ -456,16 +482,18 @@ func commonCheck(cfg *config.HarvesterConfig) error {
 	return checkPersistentStatePaths(cfg.OS.PersistentStatePaths)
 }
 
-func validateConfig(v ValidatorInterface, cfg *config.HarvesterConfig) error {
+// Config runs the checks common to all validators and then v. alreadyInstalled
+// is true when Harvester is installed and only needs to be configured.
+func Config(v Validator, cfg *config.HarvesterConfig, alreadyInstalled bool) error {
 	logrus.Debug("Validating config: ", cfg)
-	if err := commonCheck(cfg); err != nil {
+	if err := commonCheck(cfg, alreadyInstalled); err != nil {
 		return err
 	}
 	return v.Validate(cfg)
 }
 
-func diskChecks(cfg *config.HarvesterConfig) error {
-	if err := checkDevice(cfg); err != nil {
+func diskChecks(cfg *config.HarvesterConfig, listDisks func() ([]string, error)) error {
+	if err := checkDevice(cfg, listDisks); err != nil {
 		return err
 	}
 
@@ -473,6 +501,69 @@ func diskChecks(cfg *config.HarvesterConfig) error {
 		if err := checkForceMBR(cfg.Install.Device); err != nil {
 			return err
 		}
+	}
+
+	return nil
+}
+
+func ServerURL(addr string) (string, error) {
+	if addr == "" {
+		return "", errors.New("management address cannot be empty")
+	}
+	addr = strings.TrimSpace(addr)
+
+	realAddr := addr
+	if !strings.HasPrefix(addr, https) {
+		realAddr = https + addr
+	}
+	parsedURL, err := url.ParseRequestURI(realAddr)
+	if err != nil {
+		return "", fmt.Errorf("%s is invalid", addr)
+	}
+
+	hostname := parsedURL.Hostname()
+	if IP(hostname) != nil && checkDomain(hostname) != nil {
+		return "", fmt.Errorf("%s is not a valid ip/domain", addr)
+	}
+
+	if parsedURL.Path != "" {
+		return "", fmt.Errorf("path is not allowed in management address: %s", parsedURL.Path)
+	}
+
+	port := parsedURL.Port()
+	if port == "" {
+		parsedURL.Host += ":443"
+	} else if port != "443" {
+		return "", fmt.Errorf("currently non-443 port are not allowed")
+	}
+
+	return parsedURL.String(), nil
+}
+
+func DiskSize(devPath string, single bool) error {
+	diskSizeBytes, err := util.GetDiskSizeBytes(devPath)
+	if err != nil {
+		return err
+	}
+
+	limit := config.SingleDiskMinSizeGiB
+	if !single {
+		limit = config.MultipleDiskMinSizeGiB
+	}
+	if util.ByteToGi(diskSizeBytes) < limit {
+		return fmt.Errorf("installation disk size is too small. Minimum %dGi is required", limit)
+	}
+
+	return nil
+}
+
+func DataDiskSize(devPath string) error {
+	diskSizeBytes, err := util.GetDiskSizeBytes(devPath)
+	if err != nil {
+		return err
+	}
+	if util.ByteToGi(diskSizeBytes) < config.HardMinDataDiskSizeGiB {
+		return fmt.Errorf("data disk size is too small. Minimum %dGi is required", config.HardMinDataDiskSizeGiB)
 	}
 
 	return nil

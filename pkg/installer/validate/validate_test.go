@@ -1,6 +1,7 @@
-package console
+package validate
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -190,7 +191,7 @@ func TestValidateConfig(t *testing.T) {
 			if testCase.preApply != nil {
 				testCase.preApply(testCase.cfg)
 			}
-			err := validateConfig(createDefaultFakeValidator(), testCase.cfg)
+			err := Config(createDefaultFakeValidator(), testCase.cfg, false)
 			if testCase.errMsg == "" {
 				assert.Nil(t, err)
 			} else {
@@ -268,7 +269,7 @@ func TestCheckToken(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := checkToken(tc.tokenValue)
+			err := Token(tc.tokenValue)
 			if tc.expectErr {
 				assert.NotNil(t, err)
 			} else {
@@ -355,5 +356,62 @@ func TestCheckPersistentStatePath(t *testing.T) {
 				assert.Nil(t, err)
 			}
 		})
+	}
+}
+
+func TestGetFormattedServerURL(t *testing.T) {
+	testCases := []struct {
+		Name   string
+		input  string
+		output string
+		err    error
+	}{
+		{
+			Name:   "ip",
+			input:  "1.2.3.4",
+			output: "https://1.2.3.4:443",
+			err:    nil,
+		},
+		{
+			Name:   "domain name",
+			input:  "example.org",
+			output: "https://example.org:443",
+			err:    nil,
+		},
+		{
+			Name:   "ip without port and scheme",
+			input:  "1.1.1.1",
+			output: "https://1.1.1.1:443",
+			err:    nil,
+		},
+		{
+			Name:   "domain without port and scheme",
+			input:  "abc.org",
+			output: "https://abc.org:443",
+			err:    nil,
+		},
+		{
+			Name:   "custom port",
+			input:  "1.2.3.4:555",
+			output: "",
+			err:    errors.New("currently non-443 port are not allowed"),
+		},
+		{
+			Name:   "ip with path",
+			input:  "1.2.3.4/",
+			output: "",
+			err:    errors.New("path is not allowed in management address: /"),
+		},
+		{
+			Name:   "domain with path",
+			input:  "abc.org/test/abc",
+			output: "",
+			err:    errors.New("path is not allowed in management address: /test/abc"),
+		},
+	}
+	for _, testCase := range testCases {
+		got, err := ServerURL(testCase.input)
+		assert.Equal(t, testCase.output, got)
+		assert.Equal(t, testCase.err, err)
 	}
 }

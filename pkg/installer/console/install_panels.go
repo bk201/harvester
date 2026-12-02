@@ -18,6 +18,7 @@ import (
 	"github.com/harvester/harvester/pkg/installer/host"
 	"github.com/harvester/harvester/pkg/installer/preflight"
 	"github.com/harvester/harvester/pkg/installer/util"
+	"github.com/harvester/harvester/pkg/installer/validate"
 	"github.com/harvester/harvester/pkg/installer/version"
 	"github.com/harvester/harvester/pkg/installer/widgets"
 )
@@ -40,10 +41,9 @@ type (
 )
 
 const (
-	ErrMsgVLANShouldBeANumberInRange string = "VLAN ID should be a number 1 ~ 4094."
-	ErrMsgMTUShouldBeANumber         string = "MTU should be a number."
-	NtpSettingName                   string = "ntp-servers"
-	ErrMsgNoDefaultRoute             string = "No default route found. Please check the router setting on the DHCP server."
+	ErrMsgMTUShouldBeANumber string = "MTU should be a number."
+	NtpSettingName           string = "ntp-servers"
+	ErrMsgNoDefaultRoute     string = "No default route found. Please check the router setting on the DHCP server."
 )
 
 var (
@@ -622,19 +622,19 @@ func addDiskPanel(c *Console) error {
 		}
 
 		if c.config.Install.Role == config.RoleWitness {
-			if err := validateDiskSize(installDisk, false); err != nil {
+			if err := validate.DiskSize(installDisk, false); err != nil {
 				return false, updateValidatorMessage(err.Error())
 			}
 		} else if dataDisk == "" || installDisk == dataDisk {
 			single := !c.config.Install.SkipLonghornDefaultDisk
-			if err := validateDiskSize(installDisk, single); err != nil {
+			if err := validate.DiskSize(installDisk, single); err != nil {
 				return false, updateValidatorMessage(err.Error())
 			}
 		} else {
-			if err := validateDiskSize(installDisk, false); err != nil {
+			if err := validate.DiskSize(installDisk, false); err != nil {
 				return false, updateValidatorMessage(err.Error())
 			}
-			if err := validateDataDiskSize(dataDisk); err != nil {
+			if err := validate.DataDiskSize(dataDisk); err != nil {
 				return false, updateValidatorMessage(err.Error())
 			}
 		}
@@ -749,7 +749,7 @@ func addDiskPanel(c *Console) error {
 			return err
 		}
 		if c.config.Install.SkipLonghornDefaultDisk && !c.config.SkipChecks {
-			if err := validateDiskSize(c.config.Install.Device, false); err != nil {
+			if err := validate.DiskSize(c.config.Install.Device, false); err != nil {
 				return updateValidatorMessage(err.Error())
 			}
 		}
@@ -1252,7 +1252,7 @@ func addServerURLPanel(c *Console) error {
 				return c.setContentByName(validatorPanel, "Management address is required")
 			}
 
-			fmtServerURL, err := getFormattedServerURL(userInputData.ServerURL)
+			fmtServerURL, err := validate.ServerURL(userInputData.ServerURL)
 			if err != nil {
 				return c.setContentByName(validatorPanel, err.Error())
 			}
@@ -1553,7 +1553,7 @@ func addTokenPanel(c *Console) error {
 			if token == "" {
 				return c.setContentByName(validatorPanel, "Cluster token is required")
 			}
-			if err := checkToken(token); err != nil {
+			if err := validate.Token(token); err != nil {
 				return c.setContentByName(validatorPanel, err.Error())
 			}
 			c.config.Token = token
@@ -2013,11 +2013,11 @@ func addNetworkPanel(c *Console) error {
 		var vlanID int
 		vlanID, err = strconv.Atoi(vlanIDStr)
 		if err != nil {
-			return ErrMsgVLANShouldBeANumberInRange, nil
+			return validate.ErrMsgVLANShouldBeANumberInRange, nil
 		}
 		// 0 is unset
 		if vlanID < 0 || vlanID > 4094 {
-			return ErrMsgVLANShouldBeANumberInRange, nil
+			return validate.ErrMsgVLANShouldBeANumberInRange, nil
 		}
 		mgmtNetwork.VlanID = vlanID
 		return "", nil
@@ -2110,7 +2110,7 @@ func addNetworkPanel(c *Console) error {
 		if err != nil {
 			return "", err
 		}
-		if err = checkStaticRequiredString("address", address); err != nil {
+		if err = validate.RequiredString("address", address); err != nil {
 			return err.Error(), nil
 		}
 		userInputData.Address = address
@@ -2155,7 +2155,7 @@ func addNetworkPanel(c *Console) error {
 		if err != nil {
 			return "", err
 		}
-		if err = checkStaticRequiredString("mask", addrMask); err != nil {
+		if err = validate.RequiredString("mask", addrMask); err != nil {
 			return err.Error(), nil
 		}
 		ipMask, err := ParseMask(addrMask)
@@ -2190,10 +2190,10 @@ func addNetworkPanel(c *Console) error {
 		if err != nil {
 			return "", err
 		}
-		if err = checkStaticRequiredString("gateway", gateway); err != nil {
+		if err = validate.RequiredString("gateway", gateway); err != nil {
 			return err.Error(), nil
 		}
-		if err = checkIP(gateway); err != nil {
+		if err = validate.IP(gateway); err != nil {
 			return err.Error(), nil
 		}
 		mgmtNetwork.Gateway = gateway
@@ -2238,7 +2238,7 @@ func addNetworkPanel(c *Console) error {
 			}
 		}
 
-		if err = checkMTU(mtu); err != nil {
+		if err = validate.MTU(mtu); err != nil {
 			return err.Error(), nil
 		}
 		mgmtNetwork.MTU = mtu
@@ -3004,7 +3004,7 @@ func addInstallPanel(c *Console) error {
 				c.config.TTY = host.FirstConsoleTTY()
 			}
 			if c.config.ServerURL != "" {
-				formatted, err := getFormattedServerURL(c.config.ServerURL)
+				formatted, err := validate.ServerURL(c.config.ServerURL)
 				if err != nil {
 					printToPanel(c.Gui, fmt.Sprintf("server url invalid: %s", err), installPanel)
 					return
@@ -3058,7 +3058,7 @@ func addInstallPanel(c *Console) error {
 				c.config.DataDisk = ""
 			}
 
-			if err := validateConfig(ConfigValidator{}, c.config); err != nil {
+			if err := validate.Config(validate.ConfigValidator{ListDisks: listValidDiskPaths}, c.config, alreadyInstalled); err != nil {
 				msg := fmt.Sprintf("Invalid configuration: %s", err)
 				logrus.Error(msg)
 				printToPanel(c.Gui, msg, installPanel)
@@ -3504,7 +3504,7 @@ func addDNSServersPanel(c *Console) error {
 				if dnsServers != "" {
 					// check input syntax
 					dnsServerList := strings.Split(dnsServers, ",")
-					if err = checkIPList(dnsServerList); err != nil {
+					if err = validate.IPList(dnsServerList); err != nil {
 						gotoSpinnerErrorPage(g, spinner, err.Error())
 						return
 					}
