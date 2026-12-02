@@ -2681,7 +2681,7 @@ func addProxyPanel(c *Console) error {
 				if err = os.Setenv("HTTP_PROXY", proxy); err != nil {
 					return err
 				}
-				if err = os.Setenv("HTTPS_PROXY ", proxy); err != nil {
+				if err = os.Setenv("HTTPS_PROXY", proxy); err != nil {
 					return err
 				}
 			} else {
