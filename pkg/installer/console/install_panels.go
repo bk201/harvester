@@ -17,6 +17,7 @@ import (
 	"github.com/harvester/harvester/pkg/installer/config"
 	"github.com/harvester/harvester/pkg/installer/engine"
 	"github.com/harvester/harvester/pkg/installer/host"
+	"github.com/harvester/harvester/pkg/installer/session"
 	"github.com/harvester/harvester/pkg/installer/util"
 	"github.com/harvester/harvester/pkg/installer/validate"
 	"github.com/harvester/harvester/pkg/installer/version"
@@ -52,12 +53,10 @@ var (
 	mgmtNetwork = config.Network{
 		DefaultRoute: true,
 	}
-	alreadyInstalled  bool
-	installModeOnly   bool
-	diskConfirmed     bool
-	preflightWarnings []string
-	preflightAck      bool
-	diskOptionsCache  *DiskOptionsCache = NewDiskOptionsCache()
+	diskConfirmed    bool
+	diskOptionsCache *DiskOptionsCache = NewDiskOptionsCache()
+	// sessionState is the installer state shared with the engine.
+	sessionState = &session.State{}
 )
 
 func (c *Console) layoutInstall(_ *gocui.Gui) error {
@@ -69,49 +68,22 @@ func (c *Console) layoutInstall(_ *gocui.Gui) error {
 		initPanel := askCreatePanel
 
 		// If there's any preflight warnings, show those first.
-		if len(preflightWarnings) > 0 {
+		if len(sessionState.PreflightWarnings) > 0 {
 			initPanel = preflightCheckPanel
 		}
 
 		c.config.OS.Modules = []string{"kvm", "vhost_net"}
 
-		// if already installed then lets check if cloud init allows us to provision
-		if alreadyInstalled {
-			err = mergeCloudInit(c.config)
-			if err != nil {
-				logrus.Errorf("error merging cloud-config")
-			}
-			logrus.Infof("already install value post config merge: %v", c.config.Automatic)
-			// if already installed and automatic installation is set to true
-			// configure node directly
-			if alreadyInstalled && c.config.Automatic {
-				initPanel = installPanel
-			}
+		var startInstall bool
+		startInstall, err = session.ApplyBootConfig(c.config, sessionState)
+		if err != nil {
+			// As before, the panels are not shown and no error is returned.
+			logrus.Errorf("error merging config file: %v", err)
+			err = nil
+			return
 		}
-
-		if cfg, err := config.ReadConfig(); err == nil {
-			if err = c.config.Merge(cfg); err != nil {
-				logrus.Errorf("error merging config file: %v", err)
-				return
-			}
-			if cfg.Install.Automatic && host.IsFirstConsoleTTY() {
-				logrus.Info("Start automatic installation...")
-				// setup InstallMode to ensure that during automatic install
-				// we are only copying binaries and ignoring network / rancherd setup
-				// needed for generating pre-installed qcow2 image
-				if c.config.Install.Mode == config.ModeInstall && !alreadyInstalled {
-					installModeOnly = true
-				}
-				initPanel = installPanel
-			}
-		} else {
-			logrus.Errorf("automatic install failed: %v\n", err)
-		}
-
-		// add SchemeVersion in non-automatic mode
-		// in automatic mode, SchemeVersion should be from config.yaml directly
-		if !c.config.Install.Automatic {
-			c.config.SchemeVersion = config.SchemeVersion
+		if startInstall {
+			initPanel = installPanel
 		}
 
 		initElements := []string{
@@ -328,8 +300,8 @@ func diskReviewPanels(install config.Install, diskCount int) []string {
 	return append(visible[2:], skipLonghornDefaultDiskPanel)
 }
 
-func joinNeedsDiskSelection(alreadyInstalled bool) bool {
-	return !alreadyInstalled
+func joinNeedsDiskSelection(installed bool) bool {
+	return !installed
 }
 
 func restoredDataDisk(previousDataDisk, installationDisk string) string {
@@ -669,7 +641,7 @@ func addDiskPanel(c *Console) error {
 		}
 
 		closeThisPage()
-		if installModeOnly {
+		if sessionState.InstallModeOnly {
 			return showNext(c, confirmInstallPanel)
 		}
 		return showNetworkPage(c)
@@ -1006,7 +978,7 @@ func addPreflightCheckPanel(c *Console) error {
 	preflightCheckV.Wrap = true
 	preflightCheckV.PreShow = func() error {
 		var warnings string
-		for _, w := range preflightWarnings {
+		for _, w := range sessionState.PreflightWarnings {
 			warnings += w + "\n"
 		}
 		preflightCheckV.SetContent(warnings +
@@ -1058,7 +1030,7 @@ func addAskCreatePanel(c *Console) error {
 		// layoutInstall is now called from layoutDashboard due to the addition
 		// of the new config.ModeInstall. config will be setup by layoutDashboard before passing control here
 		// this extra option should only show up if that is not the case
-		if !alreadyInstalled {
+		if !sessionState.AlreadyInstalled {
 			options = append(options, widgets.Option{
 				Value: config.ModeInstall,
 				Text:  "Install Harvester binaries only",
@@ -1077,9 +1049,9 @@ func addAskCreatePanel(c *Console) error {
 		// user wants the installation to succeed, regardless of whether any
 		// of the initial preflight checks failed, or if the later network
 		// speed check fails.
-		preflightAck = true
+		sessionState.PreflightAck = true
 		askCreateV.Value = c.config.Install.Mode
-		if alreadyInstalled {
+		if sessionState.AlreadyInstalled {
 			return c.setContentByName(titlePanel, "Harvester already installed. Choose configuration mode")
 		}
 		return c.setContentByName(titlePanel, "Choose installation mode")
@@ -1091,7 +1063,7 @@ func addAskCreatePanel(c *Console) error {
 				return err
 			}
 
-			if alreadyInstalled {
+			if sessionState.AlreadyInstalled {
 				// need to wipe the Mode value before we set panel
 				// needed to ensure that value lookup fails as install
 				// is not available in the option in this case
@@ -1102,9 +1074,9 @@ func addAskCreatePanel(c *Console) error {
 			// explicitly set this false to ensure if user changes from
 			// install mode only to create /join then the variable is
 			// reset to ensure correct panel sequence is displayed
-			installModeOnly = false
+			sessionState.InstallModeOnly = false
 			if selected == config.ModeInstall {
-				installModeOnly = true
+				sessionState.InstallModeOnly = true
 			}
 
 			if err = askCreateV.Close(); err != nil {
@@ -1127,7 +1099,7 @@ func addAskCreatePanel(c *Console) error {
 			if c.config.Install.Mode == config.ModeJoin {
 				return showRolePage(c)
 			}
-			if alreadyInstalled {
+			if sessionState.AlreadyInstalled {
 				return showNetworkPage(c)
 			}
 			return showPasswordPage(c)
@@ -1191,7 +1163,7 @@ func addAskRolePanel(c *Console) error {
 			if err = askRoleV.Close(); err != nil {
 				return err
 			}
-			if alreadyInstalled {
+			if sessionState.AlreadyInstalled {
 				return showNetworkPage(c)
 			}
 			return showPasswordPage(c)
@@ -1923,7 +1895,7 @@ func addNetworkPanel(c *Console) error {
 
 	gotoPrevPage := func(_ *gocui.Gui, _ *gocui.View) error {
 		closeThisPage()
-		if alreadyInstalled {
+		if sessionState.AlreadyInstalled {
 			if c.config.Install.Mode == config.ModeJoin {
 				return showNext(c, askRolePanel)
 			}
@@ -2787,7 +2759,7 @@ func addConfirmInstallPanel(c *Console) error {
 			return err
 		}
 		options := fmt.Sprintf("install mode: %v\n", c.config.Install.Mode)
-		if !installModeOnly {
+		if !sessionState.InstallModeOnly {
 			options += fmt.Sprintf("install role: %v\n", c.config.Install.Role)
 		}
 		options += fmt.Sprintf("hostname: %v\n", c.config.OS.Hostname)
@@ -2809,10 +2781,10 @@ func addConfirmInstallPanel(c *Console) error {
 		options += string(installBytes)
 		logrus.Debug("cfm cfg: ", fmt.Sprintf("%+v", c.config.Install))
 		if !c.config.Install.Silent {
-			if alreadyInstalled {
+			if sessionState.AlreadyInstalled {
 				confirmV.SetContent(options +
 					"\nHarvester is already installed. It will be configured with the above configuration. Continue?\n")
-			} else if installModeOnly {
+			} else if sessionState.InstallModeOnly {
 				confirmV.SetContent(options +
 					"\nHarvester will be copied to local disk. No configuration will be performed. Continue?\n")
 			} else {
@@ -2851,7 +2823,7 @@ func addConfirmInstallPanel(c *Console) error {
 			if err = confirmV.Close(); err != nil {
 				return err
 			}
-			if installModeOnly {
+			if sessionState.InstallModeOnly {
 				return showDiskPage(c)
 			}
 			return showNext(c, cloudInitPanel)
@@ -2911,13 +2883,10 @@ func addInstallPanel(c *Console) error {
 	installV.PreShow = func() error {
 		go func() {
 			// engine.Run prints its errors to the install panel.
-			_ = engine.Run(installOutput(c.Gui), c.config, engine.RunOptions{
-				InstallOptions:    c.installOptions(),
-				AlreadyInstalled:  alreadyInstalled,
-				PreflightWarnings: preflightWarnings,
-				PreflightAck:      preflightAck,
-				ListDisks:         listValidDiskPaths,
-			})
+			opts := sessionState.RunOptions()
+			opts.InstallOptions = c.installOptions()
+			opts.ListDisks = listValidDiskPaths
+			_ = engine.Run(installOutput(c.Gui), c.config, opts)
 		}()
 		return c.setContentByName(footerPanel, "")
 	}
@@ -3374,26 +3343,6 @@ func addDNSServersPanel(c *Console) error {
 		return asyncTaskV.Close()
 	}
 	c.AddElement(dnsServersPanel, dnsServersV)
-
-	return nil
-}
-
-func mergeCloudInit(c *config.HarvesterConfig) error {
-	cloudConfig, err := config.ReadUserDataConfig()
-	if err != nil {
-		return err
-	}
-	if cloudConfig.Install.Automatic {
-		if err = c.Merge(cloudConfig); err != nil {
-			return err
-		}
-		if cloudConfig.OS.Hostname != "" {
-			c.OS.Hostname = cloudConfig.OS.Hostname
-		}
-		if cloudConfig.OS.Password != "" {
-			c.OS.Password = cloudConfig.OS.Password
-		}
-	}
 
 	return nil
 }

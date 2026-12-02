@@ -10,7 +10,7 @@ import (
 
 	"github.com/harvester/harvester/pkg/installer/config"
 	"github.com/harvester/harvester/pkg/installer/engine"
-	"github.com/harvester/harvester/pkg/installer/preflight"
+	"github.com/harvester/harvester/pkg/installer/session"
 	"github.com/harvester/harvester/pkg/installer/widgets"
 )
 
@@ -137,49 +137,16 @@ func (c *Console) CloseElements(names ...string) {
 func (c *Console) doRun() error {
 	defer c.Close()
 
+	dashboardEnv, _ := os.LookupEnv("HARVESTER_DASHBOARD")
+	cfg, mode, err := session.Start(c.config, dashboardEnv == "true", sessionState)
+	if err != nil {
+		return err
+	}
+	c.config = cfg
+
 	dashboard := c.layoutInstall
-	preflightCheck := true
-
-	if hd, _ := os.LookupEnv("HARVESTER_DASHBOARD"); hd == "true" {
-		if err := c.getHarvesterConfig(); err != nil {
-			return err
-		}
-		if c.config.Install.Mode == config.ModeCreate || c.config.Install.Mode == config.ModeJoin {
-			dashboard = c.layoutDashboard
-			// no need to do preflight check after the node is installed, it runs layoutDashboard directly
-			// preflightWarnings are used in layoutInstall
-			preflightCheck = false
-		}
-	}
-
-	// installModeBoot is used to control options in layoutInstall
-	if c.config.Install.Mode == config.ModeInstall {
-		logrus.Info("harvester already installed")
-		alreadyInstalled = true
-		c.config.Install.Mode = ""
-		preflightCheck = false
-	}
-
-	if preflightCheck {
-		checks := []preflight.Check{
-			preflight.BIOSCheck{},
-			preflight.CPUCheck{},
-			preflight.MemoryCheck{},
-			preflight.VirtCheck{},
-			preflight.KVMHostCheck{},
-		}
-		for _, c := range checks {
-			msg, err := c.Run()
-			if err != nil {
-				// Preflight checks that fail to run at all are
-				// logged, rather than killing the installer
-				logrus.Error(err)
-				continue
-			}
-			if len(msg) > 0 {
-				preflightWarnings = append(preflightWarnings, msg)
-			}
-		}
+	if mode == session.ModeDashboard {
+		dashboard = c.layoutDashboard
 	}
 
 	c.SetManagerFunc(dashboard)

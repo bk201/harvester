@@ -224,7 +224,7 @@ func installOutput(g *gocui.Gui) engine.Output {
 // installOptions returns the engine.Install options from the console state.
 func (c *Console) installOptions() engine.InstallOptions {
 	return engine.InstallOptions{
-		InstallModeOnly: installModeOnly,
+		InstallModeOnly: sessionState.InstallModeOnly,
 		WipeDisks: func(cfg *config.HarvesterConfig) []string {
 			options := diskOptionsCache.getWipeDisksOptions(cfg)
 			paths := make([]string, 0, len(options))
