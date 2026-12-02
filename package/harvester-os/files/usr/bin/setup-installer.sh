@@ -18,6 +18,11 @@ EnvironmentFile=-/etc/rancher/installer/env
 # NOTE: it doesn't work for serial console
 ExecStartPre=/usr/bin/setterm --msg off
 
+# Lower the console log level, so kernel messages are not printed on serial
+# consoles either; emergency messages still are. Restore it on stop.
+ExecStartPre=-/usr/bin/dmesg --console-off
+ExecStopPost=-/usr/bin/dmesg --console-on
+
 # Disable systemd messages before starting the installer
 # See https://www.freedesktop.org/software/systemd/man/systemd.html#SIGRTMIN+21
 # Send SIGRTMIN+21
