@@ -1007,7 +1007,7 @@ func generateEnvAndConfig(g *gocui.Gui, hvstConfig *config.HarvesterConfig) ([]s
 	// provide HARVESTER_ISO_URL, DEBUG, SILENT
 	ev, err := hvstConfig.ToCosInstallEnv()
 	if err != nil {
-		return nil, nil, nil
+		return nil, nil, err
 	}
 	env := append(os.Environ(), ev...)
 	env = append(env, fmt.Sprintf("HARVESTER_CONFIG=%s", hvstConfigFile))
