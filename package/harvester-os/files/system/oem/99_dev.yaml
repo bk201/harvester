@@ -1,0 +1,71 @@
+# Development settings for the live ISO (local only, never push).
+#
+# Only applies when booted from the ISO or PXE (root=live:).
+# - Adds the keys from /usr/share/harvester-dev/authorized_keys to the
+#   rancher user. The build copies them from DEV_ISO_AUTHORIZED_KEYS
+#   (make build-iso DEV_ISO_AUTHORIZED_KEYS=/path/to/key.pub).
+# - Runs DHCP on a NIC that the installer does not manage, for SSH access:
+#   harvester.dev.nic=<name> on the kernel command line, enp2s0 by default,
+#   "none" to disable. The profile is in /usr/lib/NetworkManager, which the
+#   installer's network step neither removes nor copies to the installed
+#   system. It adds no default route and no DNS servers, so it does not
+#   change what the installer sees.
+# - Enables sshd and its sftp subsystem.
+name: "Development live ISO"
+stages:
+  # Not initramfs: steps from different files can run concurrently there,
+  # so the rancher user (04_accounting.yaml) may not exist yet.
+  boot:
+    - name: "dev: authorized keys for rancher"
+      if: 'grep -q "root=live:" /proc/cmdline && [ -s /usr/share/harvester-dev/authorized_keys ]'
+      commands:
+      - |
+        install -d -m 0700 -o rancher -g rancher /home/rancher/.ssh
+        touch /home/rancher/.ssh/authorized_keys
+        while read -r key; do
+          [ -n "${key}" ] || continue
+          grep -qxF "${key}" /home/rancher/.ssh/authorized_keys || echo "${key}" >> /home/rancher/.ssh/authorized_keys
+        done < /usr/share/harvester-dev/authorized_keys
+        chown rancher:rancher /home/rancher/.ssh/authorized_keys
+        chmod 0600 /home/rancher/.ssh/authorized_keys
+  initramfs:
+    - name: "dev: DHCP on the development NIC"
+      if: 'grep -q "root=live:" /proc/cmdline'
+      commands:
+      - |
+        nic=$(sed -n 's/.*harvester\.dev\.nic=\([^ ]*\).*/\1/p' /proc/cmdline)
+        nic=${nic:-enp2s0}
+        [ "${nic}" != "none" ] || exit 0
+        dir=/usr/lib/NetworkManager/system-connections
+        mkdir -p "${dir}"
+        cat > "${dir}/dev-dhcp.nmconnection" <<EOF
+        [connection]
+        id=dev-dhcp
+        type=ethernet
+        interface-name=${nic}
+        autoconnect=true
+        autoconnect-priority=-999
+
+        [ipv4]
+        method=auto
+        never-default=true
+        ignore-auto-dns=true
+
+        [ipv6]
+        method=disabled
+        EOF
+        chmod 0600 "${dir}/dev-dhcp.nmconnection"
+    - name: "dev: sshd"
+      if: 'grep -q "root=live:" /proc/cmdline'
+      systemctl:
+        enable: [sshd]
+    # The OS image ships sshd without the sftp subsystem.
+    - name: "dev: sftp"
+      if: 'grep -q "root=live:" /proc/cmdline'
+      files:
+      - path: /etc/ssh/sshd_config.d/99-dev-sftp.conf
+        content: |
+          Subsystem sftp /usr/libexec/ssh/sftp-server
+        permissions: 0644
+        owner: 0
+        group: 0

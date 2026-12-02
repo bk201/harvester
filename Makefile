@@ -75,6 +75,11 @@ DRONE_BRANCH              ?=
 DRONE_TAG                 ?=
 DISABLE_BUILD_NET_INSTALL_ISO ?=
 
+# Development only (local, never push): public keys added to the rancher
+# user of the live ISO, see package/harvester-os/files/system/oem/99_dev.yaml
+DEV_ISO_AUTHORIZED_KEYS   ?=
+DEV_ISO_KEYS_FILE         := $(ROOT)/package/harvester-os/files/usr/share/harvester-dev/authorized_keys
+
 # you can use a fixed name to share cache across repos. however there is no locking mechanism.
 MK_IMAGE_CACHE_VOLUME     ?= harvester-image-cache-$(MK_REPO_ID)
 
@@ -282,6 +287,8 @@ prepare-harvester-charts: validate-prime-registries
 # ---- Build ISO ----
 build-iso: validate-prime-registries gen-version-env build-installer check-images
 	$(BANNER)
+	@rm -f $(DEV_ISO_KEYS_FILE)
+	$(if $(DEV_ISO_AUTHORIZED_KEYS),install -D -m 0644 $(DEV_ISO_AUTHORIZED_KEYS) $(DEV_ISO_KEYS_FILE))
 	$(DOCKER_BUILD) --target build-iso \
 	    -t $(MK_ISO_BUILDER_IMAGE)
 	$(ROOT)/scripts/mk-build-iso

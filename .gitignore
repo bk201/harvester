@@ -21,3 +21,6 @@ scripts/.version_env
 /package/harvester-os/iso/boot/grub2/harvester.cfg
 /package/harvester-os/harvester-release.yaml
 /.backup
+
+# development keys for the live ISO (make build-iso DEV_ISO_AUTHORIZED_KEYS=...)
+/package/harvester-os/files/usr/share/harvester-dev/
