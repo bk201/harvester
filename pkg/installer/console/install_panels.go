@@ -1267,7 +1267,7 @@ func addServerURLPanel(c *Console) error {
 			spinner := NewSpinner(c.Gui, spinnerPanel, fmt.Sprintf("Checking %q...", pingServerURL))
 			spinner.Start()
 			go func(g *gocui.Gui) {
-				if err = validatePingServerURL(pingServerURL); err != nil {
+				if err = host.ValidatePingServerURL(pingServerURL); err != nil {
 					spinner.Stop(true, err.Error())
 					g.Update(func(_ *gocui.Gui) error {
 						return showNext(c, serverURLPanel)
@@ -1433,7 +1433,7 @@ func addSSHPanel(c *Console) error {
 				spinner.Start()
 
 				go func(g *gocui.Gui) {
-					pubKeys, err := getRemoteSSHKeys(url)
+					pubKeys, err := host.GetRemoteSSHKeys(url)
 					if err != nil {
 						spinner.Stop(true, err.Error())
 						g.Update(func(_ *gocui.Gui) error {
@@ -2749,7 +2749,7 @@ func addCloudInitPanel(c *Console) error {
 				spinner.Start()
 
 				go func(g *gocui.Gui) {
-					if _, err = getRemoteConfig(configURL); err != nil {
+					if _, err = host.GetRemoteConfig(configURL); err != nil {
 						spinner.Stop(true, err.Error())
 						g.Update(func(_ *gocui.Gui) error {
 							return showNext(c, cloudInitPanel)
@@ -3393,12 +3393,12 @@ func addNTPServersPanel(c *Console) error {
 					return
 				}
 
-				if err = validateNTPServers(ntpServerList); err != nil {
+				if err = host.ValidateNTPServers(ntpServerList); err != nil {
 					logrus.Errorf("validate ntp servers: %v", err)
 					gotoSpinnerErrorPage(g, spinner, fmt.Sprintf("Failed to reach NTP servers: %v. Press Enter again to use current configuration anyway, or change the value to revalidate.", err))
 					return
 				}
-				if err = enableNTPServers(ntpServerList); err != nil {
+				if err = host.EnableNTPServers(ntpServerList); err != nil {
 					logrus.Errorf("enable ntp servers: %v", err)
 					gotoSpinnerErrorPage(g, spinner, fmt.Sprintf("Failed to enable NTP servers: %v. Press Enter to proceed.", err))
 					return
@@ -3510,7 +3510,7 @@ func addDNSServersPanel(c *Console) error {
 					}
 
 					// setup dns
-					if err = updateDNSServersAndReloadNetConfig(dnsServerList, mgmtNetwork.VlanID); err != nil {
+					if err = host.UpdateDNSServersAndReloadNetConfig(dnsServerList, mgmtNetwork.VlanID); err != nil {
 						gotoSpinnerErrorPage(g, spinner, fmt.Sprintf("Failed to update DNS servers: %v.", err))
 						return
 					}
@@ -3595,7 +3595,7 @@ func checkDHCPHostname(c *config.HarvesterConfig, generate bool) {
 			c.Hostname = hostname
 		} else {
 			if generate {
-				c.Hostname = generateHostName()
+				c.Hostname = host.GenerateHostName()
 			}
 		}
 	}

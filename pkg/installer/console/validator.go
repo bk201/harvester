@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/harvester/harvester/pkg/installer/config"
+	"github.com/harvester/harvester/pkg/installer/host"
 	"github.com/harvester/harvester/pkg/installer/util"
 )
 
@@ -289,7 +290,7 @@ func checkVip(vip, vipHwAddr, vipMode string) error {
 }
 
 func checkForceMBR(device string) error {
-	diskTooLargeForMBR, err := diskExceedsMBRLimit(device)
+	diskTooLargeForMBR, err := host.DiskExceedsMBRLimit(device)
 	if err != nil {
 		return err
 	}

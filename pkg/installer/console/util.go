@@ -4,19 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/tls"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,9 +20,6 @@ import (
 	"github.com/pkg/errors"
 	yipSchema "github.com/rancher/yip/pkg/schema"
 	"github.com/sirupsen/logrus"
-	"golang.org/x/crypto/ssh"
-	"golang.org/x/net/http/httpproxy"
-	"gopkg.in/ini.v1"
 	"gopkg.in/yaml.v3"
 	"k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -36,6 +28,7 @@ import (
 	longhornTypes "github.com/longhorn/longhorn-manager/types"
 
 	"github.com/harvester/harvester/pkg/installer/config"
+	"github.com/harvester/harvester/pkg/installer/host"
 	"github.com/harvester/harvester/pkg/installer/util"
 	"github.com/harvester/harvester/pkg/installer/widgets"
 )
@@ -60,231 +53,6 @@ You can see the full installation log by:
 	MpathType           = "mpath"
 	CosDiskLabelPrefix  = "COS_OEM"
 )
-
-func newProxyClient() http.Client {
-	return http.Client{
-		Timeout: defaultHTTPTimeout,
-		Transport: &http.Transport{
-			Proxy: proxyFromEnvironment,
-		},
-	}
-}
-
-func proxyFromEnvironment(req *http.Request) (*url.URL, error) {
-	return httpproxy.FromEnvironment().ProxyFunc()(req.URL)
-}
-
-func getURL(client http.Client, url string) ([]byte, error) {
-	resp, err := client.Get(url)
-	if err != nil {
-		return nil, err
-	}
-
-	defer resp.Body.Close() //nolint:errcheck
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("got %d status code from %s, body: %s", resp.StatusCode, url, string(body))
-	}
-
-	return body, nil
-}
-
-func validatePingServerURL(url string) error {
-	client := http.Client{
-		Timeout: defaultHTTPTimeout,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				InsecureSkipVerify: true,
-			},
-		},
-	}
-	// After configure the network, network need a few seconds to be available.
-	return retry.OnError(wait.Backoff{Duration: 2 * time.Second, Factor: 1, Steps: 3}, func(error) bool { return true }, func() error {
-		_, err := getURL(client, url)
-		return err
-	})
-}
-
-func validateNTPServers(ntpServerList []string) error {
-	for _, ntpServer := range ntpServerList {
-		var err error
-		host, port, err := net.SplitHostPort(ntpServer)
-		if err != nil {
-			if addrErr, ok := err.(*net.AddrError); ok && addrErr.Err == "missing port in address" {
-				host = ntpServer
-				// default ntp server port
-				// RFC: https://datatracker.ietf.org/doc/html/rfc4330#section-4
-				port = "123"
-			} else {
-				return err
-			}
-		}
-
-		ips, err := net.LookupIP(host)
-		if err != nil {
-			return err
-		}
-
-		isSuccess := false
-		ipStrings := make([]string, 0, len(ips))
-		for _, ip := range ips {
-			ipString := ip.String()
-			ipStrings = append(ipStrings, ipString)
-			logrus.Infof("try to validate NTP server %s", ipString)
-			// ntp servers use udp protocol
-			// RFC: https://datatracker.ietf.org/doc/html/rfc4330
-			var conn net.Conn
-			address := net.JoinHostPort(ipString, port)
-			conn, err = net.Dial("udp", address)
-			if err != nil {
-				logrus.Errorf("fail to dial %s, err: %v", address, err)
-				continue
-			}
-			defer conn.Close() //nolint:errcheck
-			if err = conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
-				logrus.Errorf("fail to set deadline for connection")
-			}
-
-			// RFC: https://datatracker.ietf.org/doc/html/rfc4330#section-4
-			// NTP Packet is 48 bytes and we set the first byte for request.
-			// 00 100 011 (or 0x23)
-			// |  |   +-- client mode (3)
-			// |  + ----- version (4)
-			// + -------- leap year indicator, 0 no warning
-			req := make([]byte, 48)
-			req[0] = 0x23
-
-			// send time request
-			if err = binary.Write(conn, binary.BigEndian, req); err != nil {
-				logrus.Errorf("fail to send NTP request")
-				continue
-			}
-
-			// block to receive server response
-			rsp := make([]byte, 48)
-			if err = binary.Read(conn, binary.BigEndian, &rsp); err != nil {
-				logrus.Errorf("fail to receive NTP response")
-				continue
-			}
-			isSuccess = true
-			break
-		}
-
-		if !isSuccess {
-			logrus.Errorf("fail to validate NTP servers %v", ipStrings)
-			return fmt.Errorf("fail to validate NTP servers: %v, err: %w", ipStrings, err)
-		}
-	}
-
-	return nil
-}
-
-func enableNTPServers(ntpServerList []string) error {
-	if len(ntpServerList) == 0 {
-		return nil
-	}
-
-	// LooseLoad allows us to handle the case where the file doesn't exist yet
-	cfg, err := ini.LooseLoad("/etc/systemd/timesyncd.conf")
-	if err != nil {
-		return err
-	}
-
-	cfg.Section("Time").Key("NTP").SetValue(strings.Join(ntpServerList, " "))
-	if err = cfg.SaveTo("/etc/systemd/timesyncd.conf"); err != nil {
-		return err
-	}
-
-	// When users want to reset NTP servers, we should stop timesyncd first,
-	// so it can reload timesyncd.conf after restart.
-	output, err := exec.Command("timedatectl", "set-ntp", "false").CombinedOutput()
-	if err != nil {
-		logrus.Error(err, string(output))
-		return err
-	}
-
-	output, err = exec.Command("timedatectl", "set-ntp", "true").CombinedOutput()
-	if err != nil {
-		logrus.Error(err, string(output))
-		return err
-	}
-
-	return nil
-}
-
-func updateDNSServersAndReloadNetConfig(dnsServerList []string, vlanId int) error {
-	connection := "bridge-mgmt"
-	device := config.MgmtInterfaceName
-	if vlanId > 1 {
-		connection = "vlan-mgmt"
-		device = fmt.Sprintf("%s.%d", device, vlanId)
-	}
-	dnsServers := strings.Join(dnsServerList, ",")
-	output, err := exec.Command("nmcli", "con", "modify", connection, "ipv4.dns", dnsServers).CombinedOutput()
-	if err != nil {
-		logrus.Error(err, string(output))
-		return err
-	}
-
-	output, err = exec.Command("nmcli", "device", "reapply", device).CombinedOutput()
-	if err != nil {
-		logrus.Error(err, string(output))
-		return err
-	}
-
-	return nil
-}
-
-func diskExceedsMBRLimit(blockDevPath string) (bool, error) {
-	// Test if the storage is larger than MBR limit (2TiB).
-	// MBR partition table uses 32-bit values to describe the starting offset and length of a
-	// partition. Due to this size limit, MBR allows a maximum disk size of
-	// (2^32 - 1) = 4,294,967,295 sectors, which is 2,199,023,255,040 bytes (512 bytes per sector)
-	// #nosec G204
-	output, err := exec.Command("/bin/sh", "-c", fmt.Sprintf(`lsblk %s -n -b -d -r -o SIZE`, blockDevPath)).CombinedOutput()
-	if err != nil {
-		return false, err
-	}
-	sizeStr := strings.TrimSpace(string(output))
-	sizeByte, err := strconv.ParseInt(sizeStr, 10, 64)
-	if err != nil {
-		return false, err
-	}
-
-	if sizeByte > 2199023255040 {
-		return true, nil
-	}
-	return false, nil
-}
-
-func getRemoteSSHKeys(url string) ([]string, error) {
-	client := newProxyClient()
-	b, err := getURL(client, url)
-	if err != nil {
-		return nil, err
-	}
-
-	lines := strings.Split(string(b), "\n")
-	keys := make([]string, 0, len(lines))
-	for i, line := range lines {
-		if line == "" {
-			continue
-		}
-		_, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
-		if err != nil {
-			return nil, errors.Errorf("fail to parse on line %d: %s", i+1, line)
-		}
-		keys = append(keys, line)
-	}
-	if len(keys) == 0 {
-		return nil, errors.Errorf("no key found")
-	}
-	return keys, nil
-}
 
 func getFormattedServerURL(addr string) (string, error) {
 	if addr == "" {
@@ -355,10 +123,6 @@ func showNext(c *Console, names ...string) error {
 		return err
 	}
 	return nil
-}
-
-func generateHostName() string {
-	return "harvester-" + rand.String(5)
 }
 
 func execute(ctx context.Context, g *gocui.Gui, env []string, cmdName string) error {
@@ -588,7 +352,7 @@ func doInstall(g *gocui.Gui, hvstConfig *config.HarvesterConfig, webhooks Render
 			continue
 		}
 		logrus.Infof("wiping disk %s", disk)
-		if err := executeWipeDisks(ctx, disk); err != nil {
+		if err := host.ExecuteWipeDisks(ctx, disk); err != nil {
 			return fmt.Errorf("error wiping disk %s: %w", disk, err)
 		}
 	}
@@ -602,7 +366,7 @@ func doInstall(g *gocui.Gui, hvstConfig *config.HarvesterConfig, webhooks Render
 
 	// Apply a dummy route to ensure rke2 can extract the images
 	if installModeOnly {
-		if err := applyDummyRoute(); err != nil {
+		if err := host.ApplyDummyRoute(); err != nil {
 			printToPanel(g, fmt.Sprintf("error applying a fake default route during installOnlyMode: %v", err), installPanel)
 			return err
 		}
@@ -614,7 +378,7 @@ func doInstall(g *gocui.Gui, hvstConfig *config.HarvesterConfig, webhooks Render
 		if hvstConfig.Debug {
 			printToPanel(g, "support config is being generated as running in debug mode, this can take a few minutes...", installPanel)
 			fileSuffix := fmt.Sprintf("harvester_%s", rand.String(5))
-			scErr := executeSupportconfig(ctx, fileSuffix)
+			scErr := host.ExecuteSupportconfig(ctx, fileSuffix)
 			if scErr != nil {
 				printToPanel(g, fmt.Sprintf("support config collection failed %v", err), installPanel)
 			}
@@ -692,28 +456,15 @@ func printToPanel(g *gocui.Gui, message string, panelName string) {
 	<-ch
 }
 
-func getRemoteConfig(configURL string) (*config.HarvesterConfig, error) {
-	client := newProxyClient()
-	b, err := getURL(client, configURL)
-	if err != nil {
-		return nil, err
-	}
-	harvestCfg, err := config.LoadHarvesterConfig(b)
-	if err != nil {
-		return nil, err
-	}
-	return harvestCfg, nil
-}
-
 func retryRemoteConfig(configURL string, g *gocui.Gui) (*config.HarvesterConfig, error) {
 	var confData []byte
-	client := newProxyClient()
+	client := host.NewProxyClient()
 
 	const interval = 10 * time.Second
 	remaining := 30
 	err := retry.OnError(wait.Backoff{Duration: interval, Factor: 1, Steps: remaining}, func(error) bool { return true }, func() error {
 		var e error
-		confData, e = getURL(client, configURL)
+		confData, e = host.GetURL(client, configURL)
 		if e != nil {
 			remaining--
 			logrus.Error(e)
@@ -812,17 +563,6 @@ func needToGetVIPFromDHCP(mode, vip, hwAddr string) bool {
 	return strings.ToLower(mode) == config.NetworkMethodDHCP && (vip == "" || hwAddr == "")
 }
 
-func executeSupportconfig(ctx context.Context, fileName string) error {
-	cmd := exec.CommandContext(ctx, "/sbin/supportconfig", "-Q", "-B", fileName)
-
-	err := cmd.Start()
-	if err != nil {
-		return err
-	}
-
-	return cmd.Wait()
-}
-
 func updateSystemSettings(harvConfig *config.HarvesterConfig) error {
 	if len(harvConfig.OS.NTPServers) == 0 {
 		return nil
@@ -866,7 +606,7 @@ func configureInstalledNode(g *gocui.Gui, hvstConfig *config.HarvesterConfig, we
 		return err
 	}
 
-	if err := restartCoreServices(); err != nil {
+	if err := host.RestartCoreServices(); err != nil {
 		printToPanel(g, fmt.Sprintf("error restarting core services: %v", err), installPanel)
 	}
 
@@ -908,18 +648,6 @@ func apply(ctx context.Context, g *gocui.Gui, configFile string, stage string) e
 
 	wg.Wait()
 	return cmd.Wait()
-}
-
-func applyDummyRoute() error {
-	cmd := exec.Command("/usr/sbin/harv-dummy-iface")
-	_, err := cmd.Output()
-	return err
-}
-
-func restartCoreServices() error {
-	cmd := exec.Command("/usr/sbin/harv-restart-services")
-	_, err := cmd.Output()
-	return err
 }
 
 func applyRancherdConfig(ctx context.Context, g *gocui.Gui, hvstConfig *config.HarvesterConfig, cosConfig *yipSchema.YipConfig) error {
@@ -1055,7 +783,7 @@ const (
 )
 
 // So that we can fake this stuff up for unit tests
-var run = runCommand
+var run = host.RunCommand
 
 type DiskOptionsCache struct {
 	diskOptions              []widgets.Option
@@ -1209,24 +937,4 @@ func generateDiskWidgetOptions(lines []string) []widgets.Option {
 		}
 	}
 	return options
-}
-
-func executeWipeDisks(ctx context.Context, name string) error {
-	cmd := exec.CommandContext(ctx, "/usr/sbin/sgdisk", "-Z", name)
-	if _, err := runCommand(cmd); err != nil {
-		return err
-	}
-	cmd = exec.CommandContext(ctx, "/usr/sbin/partprobe", "-s", name)
-	if _, err := runCommand(cmd); err != nil {
-		return err
-	}
-	return nil
-}
-
-func runCommand(cmd *exec.Cmd) ([]byte, error) {
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		logrus.Error(string(output))
-	}
-	return output, err
 }
