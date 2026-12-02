@@ -9,16 +9,13 @@ import (
 	"github.com/sirupsen/logrus"
 
 	"github.com/harvester/harvester/pkg/installer/config"
+	"github.com/harvester/harvester/pkg/installer/engine"
 	"github.com/harvester/harvester/pkg/installer/preflight"
 	"github.com/harvester/harvester/pkg/installer/widgets"
 )
 
 var (
 	debug bool
-)
-
-const (
-	defaultLogFilePath = "/var/log/console.log"
 )
 
 func initLogs() error {
@@ -31,7 +28,7 @@ func initLogs() error {
 	if path := os.Getenv("LOGFILE"); path != "" {
 		logFilePath = path
 	} else {
-		logFilePath = defaultLogFilePath
+		logFilePath = engine.LogFilePath
 	}
 
 	f, err := os.OpenFile(logFilePath, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0600) //nolint:gosec

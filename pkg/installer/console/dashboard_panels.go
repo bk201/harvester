@@ -14,6 +14,7 @@ import (
 	"github.com/sirupsen/logrus"
 
 	"github.com/harvester/harvester/pkg/installer/config"
+	"github.com/harvester/harvester/pkg/installer/engine"
 	"github.com/harvester/harvester/pkg/installer/util"
 	"github.com/harvester/harvester/pkg/installer/version"
 	"github.com/harvester/harvester/pkg/installer/widgets"
@@ -30,9 +31,6 @@ const (
 	statusNotReady      = "NotReady"
 	statusSettingUpNode = "Setting up node"
 	statusSettingUpHarv = "Setting up Harvester"
-
-	defaultHarvesterConfig = "/oem/harvester.config"
-	defaultCustomConfig    = "/oem/99_custom.yaml"
 
 	logo string = `
 ██╗░░██╗░█████╗░██████╗░██╗░░░██╗███████╗░██████╗████████╗███████╗██████╗░
@@ -553,13 +551,13 @@ func wrapColor(s string, color int) string {
 }
 
 func (c *Console) getHarvesterConfig() error {
-	content, err := os.ReadFile(defaultHarvesterConfig)
+	content, err := os.ReadFile(engine.HarvesterConfigPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			logrus.Infof("no existing harvester config detected in %s", defaultHarvesterConfig)
+			logrus.Infof("no existing harvester config detected in %s", engine.HarvesterConfigPath)
 			return nil
 		}
-		return fmt.Errorf("unable to read default harvester.config file %s: %v", defaultHarvesterConfig, err)
+		return fmt.Errorf("unable to read default harvester.config file %s: %v", engine.HarvesterConfigPath, err)
 	}
 
 	/*
@@ -595,7 +593,7 @@ func (c *Console) getHarvesterConfig() error {
 
 	conf, err := config.LoadHarvesterConfig(content)
 	if err != nil {
-		return fmt.Errorf("failed to load harvester config from %s: %v", defaultHarvesterConfig, err)
+		return fmt.Errorf("failed to load harvester config from %s: %v", engine.HarvesterConfigPath, err)
 	}
 	c.config = conf
 

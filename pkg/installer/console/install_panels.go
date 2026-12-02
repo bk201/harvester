@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/harvester/harvester/pkg/installer/config"
+	"github.com/harvester/harvester/pkg/installer/engine"
 	"github.com/harvester/harvester/pkg/installer/host"
 	"github.com/harvester/harvester/pkg/installer/preflight"
 	"github.com/harvester/harvester/pkg/installer/util"
@@ -42,7 +43,6 @@ type (
 
 const (
 	ErrMsgMTUShouldBeANumber string = "MTU should be a number."
-	NtpSettingName           string = "ntp-servers"
 	ErrMsgNoDefaultRoute     string = "No default route found. Please check the router setting on the DHCP server."
 )
 
@@ -2945,7 +2945,7 @@ func addInstallPanel(c *Console) error {
 			logrus.Info("Local config: ", c.config)
 			if c.config.Install.ConfigURL != "" {
 				printToPanel(c.Gui, fmt.Sprintf("Fetching %s...", c.config.Install.ConfigURL), installPanel)
-				remoteConfig, err := retryRemoteConfig(c.config.Install.ConfigURL, c.Gui)
+				remoteConfig, err := engine.RetryRemoteConfig(c.config.Install.ConfigURL, installOutput(c.Gui))
 				if err != nil {
 					logrus.Error(err)
 					printToPanel(c.Gui, err.Error(), installPanel)
@@ -3065,7 +3065,7 @@ func addInstallPanel(c *Console) error {
 				return
 			}
 
-			webhooks, err := PrepareWebhooks(c.config.Webhooks, getWebhookContext(c.config))
+			webhooks, err := engine.PrepareWebhooks(c.config.Webhooks, engine.WebhookContext(c.config))
 			if err != nil {
 				msg := fmt.Sprintf("Invalid webhook: %s", err)
 				logrus.Error(msg)
@@ -3073,9 +3073,9 @@ func addInstallPanel(c *Console) error {
 			}
 
 			if alreadyInstalled {
-				err = configureInstalledNode(c.Gui, c.config, webhooks)
+				err = engine.ConfigureInstalledNode(installOutput(c.Gui), c.config, webhooks)
 			} else {
-				err = doInstall(c.Gui, c.config, webhooks)
+				err = engine.Install(installOutput(c.Gui), c.config, webhooks, c.installOptions())
 			}
 			if err != nil {
 				msg := fmt.Sprintf("Install failed: %s", err)

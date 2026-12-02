@@ -1,4 +1,4 @@
-package console
+package engine
 
 import (
 	"bytes"
@@ -21,6 +21,9 @@ import (
 
 const (
 	WebhookMaxRetries = 3
+
+	// defaultHTTPTimeout is the timeout of a webhook request.
+	defaultHTTPTimeout = 15 * time.Second
 )
 
 type RenderedWebhook struct {
@@ -256,7 +259,7 @@ func getIPAddr(iface *net.Interface, v6 bool) string {
 	return ""
 }
 
-func getWebhookContext(cfg *config.HarvesterConfig) map[string]string {
+func WebhookContext(cfg *config.HarvesterConfig) map[string]string {
 	// Hostname
 	m := map[string]string{
 		"Hostname": cfg.Hostname,

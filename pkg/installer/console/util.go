@@ -2,49 +2,18 @@ package console
 
 import (
 	"bufio"
-	"bytes"
-	"context"
-	"encoding/json"
 	"fmt"
-	"io"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/jroimartin/gocui"
-	yipSchema "github.com/rancher/yip/pkg/schema"
 	"github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v3"
-	"k8s.io/apimachinery/pkg/util/rand"
-	"k8s.io/apimachinery/pkg/util/wait"
-	"k8s.io/client-go/util/retry"
-
-	longhornTypes "github.com/longhorn/longhorn-manager/types"
 
 	"github.com/harvester/harvester/pkg/installer/config"
+	"github.com/harvester/harvester/pkg/installer/engine"
 	"github.com/harvester/harvester/pkg/installer/host"
-	"github.com/harvester/harvester/pkg/installer/util"
 	"github.com/harvester/harvester/pkg/installer/widgets"
-)
-
-const (
-	rancherManagementPort = "443"
-	defaultHTTPTimeout    = 15 * time.Second
-	automaticCmdline      = "harvester.automatic"
-	installFailureMessage = `
-** Installation Failed **
-You can see the full installation log by:
-  - Press CTRL + ALT + F2 to switch to a different TTY console.
-  - Login with user "rancher" (password is "rancher").
-  - Run the command: sudo less %s.
-`
-
-	ElementalConfigDir  = "/tmp/elemental"
-	ElementalConfigFile = "config.yaml"
-	multipathOff        = "multipath=off"
 )
 
 func getServerURLFromRancherdConfig(data []byte) (string, error) {
@@ -81,290 +50,6 @@ func showNext(c *Console, names ...string) error {
 	if err := validatorV.Close(); err != nil {
 		return err
 	}
-	return nil
-}
-
-func execute(ctx context.Context, g *gocui.Gui, env []string, cmdName string) error {
-	cmd := exec.CommandContext(ctx, cmdName)
-	cmd.Env = env
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return err
-	}
-	defer stderr.Close() //nolint:errcheck
-
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	defer stdout.Close() //nolint:errcheck
-
-	var wg sync.WaitGroup
-	var writeLock sync.Mutex
-
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		printToPanelAndLog(g, installPanel, "[stderr]", stderr, &writeLock)
-	}()
-
-	go func() {
-		defer wg.Done()
-		printToPanelAndLog(g, installPanel, "[stdout]", stdout, &writeLock)
-	}()
-
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-
-	wg.Wait()
-	return cmd.Wait()
-}
-
-func dropCR(data []byte) []byte {
-	if len(data) > 0 && data[len(data)-1] == '\r' {
-		return data[0 : len(data)-1]
-	}
-	return data
-}
-
-func ScanLines(data []byte, atEOF bool) (advance int, token []byte, err error) {
-	if atEOF && len(data) == 0 {
-		return 0, nil, nil
-	}
-
-	if i := bytes.IndexByte(data, '\r'); i >= 0 {
-		// We have a full CR-terminated line.
-		return i + 1, dropCR(data[0:i]), nil
-	}
-
-	if i := bytes.IndexByte(data, '\n'); i >= 0 {
-		// We have a full newline-terminated line.
-		return i + 1, dropCR(data[0:i]), nil
-	}
-
-	// If we're at EOF, we have a final, non-terminated line. Return it.
-	if atEOF {
-		return len(data), dropCR(data), nil
-	}
-	// Request more data.
-	return 0, nil, nil
-}
-
-func printToPanelAndLog(g *gocui.Gui, panel string, logPrefix string, reader io.Reader, lock *sync.Mutex) {
-	scanner := bufio.NewScanner(reader)
-	scanner.Split(ScanLines)
-
-	for scanner.Scan() {
-		logrus.Infof("%s: %s", logPrefix, scanner.Text())
-		lock.Lock()
-		printToPanel(g, scanner.Text(), panel)
-		lock.Unlock()
-	}
-}
-
-func saveElementalConfig(obj interface{}) (string, string, error) {
-	err := os.MkdirAll(ElementalConfigDir, os.ModePerm) //nolint:gosec
-	if err != nil {
-		return "", "", err
-	}
-
-	bytes, err := yaml.Marshal(obj)
-	if err != nil {
-		return "", "", err
-	}
-
-	elementalConfigFile := filepath.Join(ElementalConfigDir, ElementalConfigFile)
-	err = os.WriteFile(elementalConfigFile, bytes, 0o600)
-	if err != nil {
-		return "", "", err
-	}
-
-	return ElementalConfigDir, elementalConfigFile, nil
-}
-
-// additionalKernelArguments returns the extra kernel arguments for the
-// installed system: multipath=off unless external storage is enabled,
-// followed by the user's arguments. They are passed to harv-install in
-// one variable; if the variable were set twice, only the last value
-// would reach the command.
-func additionalKernelArguments(hvstConfig *config.HarvesterConfig) string {
-	var args []string
-	if !hvstConfig.OS.ExternalStorage.Enabled {
-		args = append(args, multipathOff)
-	}
-	if hvstConfig.OS.AdditionalKernelArguments != "" {
-		args = append(args, hvstConfig.OS.AdditionalKernelArguments)
-	}
-	return strings.Join(args, " ")
-}
-
-func saveTemp(obj interface{}, prefix string) (string, error) {
-	tempFile, err := os.CreateTemp("/tmp", fmt.Sprintf("%s.", prefix))
-	if err != nil {
-		return "", err
-	}
-
-	bytes, err := yaml.Marshal(obj)
-	if err != nil {
-		return "", err
-	}
-	if _, err := tempFile.Write(bytes); err != nil {
-		return "", err
-	}
-	if err := tempFile.Close(); err != nil {
-		return "", err
-	}
-
-	// The content can hold the cluster token and passwords, so only the
-	// path is logged. The file is created with mode 0600.
-	logrus.Infof("Saved %s", tempFile.Name())
-
-	return tempFile.Name(), nil
-}
-
-func roleSetup(c *config.HarvesterConfig) error {
-	if c.Role == "" {
-		c.Role = config.RoleDefault
-	}
-	if c.Labels == nil {
-		c.Labels = make(map[string]string)
-	}
-	switch c.Role {
-	case config.RoleMgmt:
-		c.Labels[util.HarvesterMgmtNodeLabelKey] = "true"
-	case config.RoleWorker:
-		c.Labels[util.HarvesterWorkerNodeLabelKey] = "true"
-	case config.RoleWitness:
-		c.Labels[util.HarvesterWitnessNodeLabelKey] = "true"
-		// Witness nodes have no Longhorn disk and must not carry the label in either direction.
-		delete(c.Labels, longhornTypes.NodeCreateDefaultDiskLabelKey)
-		return nil
-	case config.RoleDefault:
-		// do not set any role label
-	default:
-		return fmt.Errorf("unknown role %s, please correct it", c.Role)
-	}
-
-	c.Labels[longhornTypes.NodeCreateDefaultDiskLabelKey] = "true"
-	if c.SkipLonghornDefaultDisk {
-		c.Labels[longhornTypes.NodeCreateDefaultDiskLabelKey] = "false"
-	}
-
-	return nil
-}
-
-func doInstall(g *gocui.Gui, hvstConfig *config.HarvesterConfig, webhooks RendererWebhooks) error {
-	ctx := context.TODO()
-	webhooks.Handle(EventInstallStarted)
-
-	err := updateSystemSettings(hvstConfig)
-	if err != nil {
-		return err
-	}
-
-	// specific the node label for the specific node role
-	if err := roleSetup(hvstConfig); err != nil {
-		return err
-	}
-
-	env, elementalConfig, err := generateEnvAndConfig(g, hvstConfig)
-	if err != nil {
-		return err
-	}
-
-	if hvstConfig.Install.Automatic && hvstConfig.Install.Mode == config.ModeInstall && hvstConfig.Install.RawDiskImagePath != "" {
-		return streamImageToDisk(ctx, g, env, *hvstConfig)
-	}
-
-	if hvstConfig.ShouldCreateDataPartitionOnOsDisk() {
-		// Use custom layout (which also creates Longhorn partition) when needed
-		elementalConfig, err = config.CreateRootPartitioningLayoutSharedDataDisk(elementalConfig, hvstConfig)
-		if err != nil {
-			return err
-		}
-	} else {
-		elementalConfig = config.CreateRootPartitioningLayoutSeparateDataDisk(elementalConfig)
-	}
-
-	if hvstConfig.DataDisk != "" && !hvstConfig.Install.SkipLonghornDefaultDisk {
-		env = append(env, fmt.Sprintf("HARVESTER_DATA_DISK=%s", hvstConfig.DataDisk))
-	}
-
-	if args := additionalKernelArguments(hvstConfig); args != "" {
-		env = append(env, fmt.Sprintf("HARVESTER_ADDITIONAL_KERNEL_ARGUMENTS=%s", args))
-	}
-
-	// when WipeAllDisks is enabled then find all non installation disks with COS_ prefixed labels
-	// and add them to a list for wiping
-	if hvstConfig.Install.WipeAllDisks {
-		diskOpts := diskOptionsCache.getWipeDisksOptions(hvstConfig)
-		for _, opt := range diskOpts {
-			hvstConfig.Install.WipeDisksList = append(hvstConfig.Install.WipeDisksList, opt.Value)
-		}
-	}
-
-	// prepare to wipe disks
-	for _, disk := range hvstConfig.Install.WipeDisksList {
-		if _, err := os.Stat(disk); os.IsNotExist(err) {
-			logrus.Warnf("disk %s does not exist, skipping wipe", disk)
-			continue
-		}
-		logrus.Infof("wiping disk %s", disk)
-		if err := host.ExecuteWipeDisks(ctx, disk); err != nil {
-			return fmt.Errorf("error wiping disk %s: %w", disk, err)
-		}
-	}
-
-	elementalConfigDir, elementalConfigFile, err := saveElementalConfig(elementalConfig)
-	if err != nil {
-		return err
-	}
-	env = append(env, fmt.Sprintf("ELEMENTAL_CONFIG=%s", elementalConfigFile))
-	env = append(env, fmt.Sprintf("ELEMENTAL_CONFIG_DIR=%s", elementalConfigDir))
-
-	// Apply a dummy route to ensure rke2 can extract the images
-	if installModeOnly {
-		if err := host.ApplyDummyRoute(); err != nil {
-			printToPanel(g, fmt.Sprintf("error applying a fake default route during installOnlyMode: %v", err), installPanel)
-			return err
-		}
-	}
-
-	if err := execute(ctx, g, env, "/usr/sbin/harv-install"); err != nil {
-		webhooks.Handle(EventInstallFailed)
-		printToPanel(g, fmt.Sprintf(installFailureMessage, defaultLogFilePath), installPanel)
-		if hvstConfig.Debug {
-			printToPanel(g, "support config is being generated as running in debug mode, this can take a few minutes...", installPanel)
-			fileSuffix := fmt.Sprintf("harvester_%s", rand.String(5))
-			scErr := host.ExecuteSupportconfig(ctx, fileSuffix)
-			if scErr != nil {
-				printToPanel(g, fmt.Sprintf("support config collection failed %v", err), installPanel)
-			}
-			printToPanel(g, fmt.Sprintf("support config is available at /var/log/scc_%s.txz", fileSuffix), installPanel)
-		}
-		return err
-	}
-	webhooks.Handle(EventInstallSuceeded)
-
-	// Enable CTRL-C to stop system from rebooting after installation
-	cancellableCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	if err := g.SetKeybinding("", gocui.KeyCtrlC, gocui.ModNone,
-		func(g *gocui.Gui, v *gocui.View) error {
-			logrus.Info("Auto-reboot cancelled")
-			cancel()
-			return quit(g, v)
-		}); err != nil {
-		return err
-	}
-
-	if err := execute(cancellableCtx, g, env, "/usr/sbin/cos-installer-shutdown"); err != nil {
-		webhooks.Handle(EventInstallFailed)
-		return err
-	}
-
 	return nil
 }
 
@@ -415,36 +100,6 @@ func printToPanel(g *gocui.Gui, message string, panelName string) {
 	<-ch
 }
 
-func retryRemoteConfig(configURL string, g *gocui.Gui) (*config.HarvesterConfig, error) {
-	var confData []byte
-	client := host.NewProxyClient()
-
-	const interval = 10 * time.Second
-	remaining := 30
-	err := retry.OnError(wait.Backoff{Duration: interval, Factor: 1, Steps: remaining}, func(error) bool { return true }, func() error {
-		var e error
-		confData, e = host.GetURL(client, configURL)
-		if e != nil {
-			remaining--
-			logrus.Error(e)
-			printToPanel(g, e.Error(), installPanel)
-			if remaining > 0 {
-				printToPanel(g, fmt.Sprintf("Retry after %.0f seconds (Remaining: %d)...", interval.Seconds(), remaining), installPanel)
-			}
-		}
-		return e
-	})
-	if err != nil {
-		return nil, fmt.Errorf("fail to fetch config: %w", err)
-	}
-
-	harvestCfg, err := config.LoadHarvesterConfig(confData)
-	if err != nil {
-		return nil, fmt.Errorf("fail to load config: %w", err)
-	}
-	return harvestCfg, nil
-}
-
 func createVerticalLocator(c *Console) func(elem widgets.Element, height int) {
 	maxX, maxY := c.Gui.Size()
 	lastY := maxY / 8
@@ -491,202 +146,6 @@ func createVerticalLocatorWithName(c *Console) func(elemName string, height int)
 
 func needToGetVIPFromDHCP(mode, vip, hwAddr string) bool {
 	return strings.ToLower(mode) == config.NetworkMethodDHCP && (vip == "" || hwAddr == "")
-}
-
-func updateSystemSettings(harvConfig *config.HarvesterConfig) error {
-	if len(harvConfig.OS.NTPServers) == 0 {
-		return nil
-	}
-
-	if harvConfig.SystemSettings == nil {
-		harvConfig.SystemSettings = make(map[string]string)
-	}
-	content := config.NTPSettings{NTPServers: harvConfig.OS.NTPServers}
-	ntpSettingBytes, err := json.Marshal(content)
-	if err != nil {
-		return err
-	}
-	harvConfig.SystemSettings[NtpSettingName] = string(ntpSettingBytes)
-	return nil
-}
-
-func configureInstalledNode(g *gocui.Gui, hvstConfig *config.HarvesterConfig, webhooks RendererWebhooks) error {
-	// copy cosConfigFile
-	// copy hvstConfigFile and break execution here
-	ctx := context.TODO()
-	webhooks.Handle(EventInstallStarted)
-
-	// specific the node label for the specific node role
-	if err := roleSetup(hvstConfig); err != nil {
-		return err
-	}
-
-	// skip rancherd and network config in the cos config
-	cosConfig, cosConfigFile, hvstConfigFile, err := generateTempConfigFiles(hvstConfig)
-	if err != nil {
-		printToPanel(g, err.Error(), installPanel)
-		return err
-	}
-
-	defer os.Remove(cosConfigFile)  //nolint:errcheck
-	defer os.Remove(hvstConfigFile) //nolint:errcheck
-
-	if err := applyRancherdConfig(ctx, g, hvstConfig, cosConfig); err != nil {
-		printToPanel(g, fmt.Sprintf("error applying rancherd config :%v", err), installPanel)
-		return err
-	}
-
-	if err := host.RestartCoreServices(); err != nil {
-		printToPanel(g, fmt.Sprintf("error restarting core services: %v", err), installPanel)
-	}
-
-	return nil
-}
-
-func apply(ctx context.Context, g *gocui.Gui, configFile string, stage string) error {
-	cmd := exec.CommandContext(ctx, "/usr/bin/yip", "-s", stage, configFile)
-	cmd.Env = os.Environ()
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return err
-	}
-	defer stderr.Close() //nolint:errcheck
-
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	defer stdout.Close() //nolint:errcheck
-
-	var wg sync.WaitGroup
-	var writeLock sync.Mutex
-
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		printToPanelAndLog(g, installPanel, "[stderr]", stderr, &writeLock)
-	}()
-
-	go func() {
-		defer wg.Done()
-		printToPanelAndLog(g, installPanel, "[stdout]", stdout, &writeLock)
-	}()
-
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-
-	wg.Wait()
-	return cmd.Wait()
-}
-
-func applyRancherdConfig(ctx context.Context, g *gocui.Gui, hvstConfig *config.HarvesterConfig, cosConfig *yipSchema.YipConfig) error {
-	conf, err := config.GenerateRancherdConfig(hvstConfig)
-	if err != nil {
-		return err
-	}
-
-	cosConfig.Stages["initramfs"] = append(cosConfig.Stages["initramfs"], conf.Stages["live"]...)
-
-	// additional config to copy files over to persist the new changes
-	cosConfigFile, err := saveTemp(cosConfig, "cos")
-	if err != nil {
-		return err
-	}
-
-	hvstConfigFile, err := saveTemp(hvstConfig, "hvst")
-	if err != nil {
-		return err
-	}
-
-	copyFiles := yipSchema.Stage{
-		Name: "copy files",
-		Commands: []string{
-			fmt.Sprintf("cp %s %s", cosConfigFile, defaultCustomConfig),
-			fmt.Sprintf("cp %s %s", hvstConfigFile, defaultHarvesterConfig),
-		},
-	}
-
-	conf.Stages["finalise"] = append(conf.Stages["finalise"], copyFiles)
-
-	liveCosConfig, err := saveTemp(conf, "live")
-	if err != nil {
-		return err
-	}
-
-	// apply live stage to configure node
-	if err := apply(ctx, g, liveCosConfig, "live"); err != nil {
-		return err
-	}
-
-	// apply finalise stage to copy contents
-	// this will persist content across reboots
-	return apply(ctx, g, liveCosConfig, "finalise")
-}
-
-func generateTempConfigFiles(hvstConfig *config.HarvesterConfig) (*yipSchema.YipConfig, string, string, error) {
-	cosConfig, err := config.ConvertToCOS(hvstConfig)
-	if err != nil {
-		return nil, "", "", err
-	}
-	cosConfigFile, err := saveTemp(cosConfig, "cos")
-	if err != nil {
-		return nil, "", "", err
-	}
-
-	hvstConfigFile, err := saveTemp(hvstConfig, "harvester")
-	if err != nil {
-		return nil, "", "", err
-	}
-
-	return cosConfig, cosConfigFile, hvstConfigFile, err
-}
-
-func streamImageToDisk(ctx context.Context, g *gocui.Gui, env []string, cfg config.HarvesterConfig) error {
-	printToPanel(g, fmt.Sprintf("streaming disk image %s to device %s", cfg.Install.RawDiskImagePath, cfg.Install.Device), installPanel)
-	if err := execute(ctx, g, env, "/usr/sbin/stream-disk"); err != nil {
-		printToPanel(g, fmt.Sprintf("stream to disk failed %v", err), installPanel)
-		return err
-	}
-
-	return execute(ctx, g, env, "/usr/sbin/cos-installer-shutdown")
-}
-
-// generateEnvAndConfig encapsulates logic to generate elementalConfig and env variables
-// to simplify code execution and address codecov complexity failures
-func generateEnvAndConfig(g *gocui.Gui, hvstConfig *config.HarvesterConfig) ([]string, *config.ElementalConfig, error) {
-	cosConfig, err := config.ConvertToCOS(hvstConfig)
-	if err != nil {
-		printToPanel(g, err.Error(), installPanel)
-		return nil, nil, err
-	}
-	cosConfigFile, err := saveTemp(cosConfig, "cos")
-	if err != nil {
-		return nil, nil, err
-	}
-
-	hvstConfigFile, err := saveTemp(hvstConfig, "harvester")
-	if err != nil {
-		return nil, nil, err
-	}
-
-	userDataURL := hvstConfig.Install.ConfigURL
-	hvstConfig.Install.ConfigURL = cosConfigFile
-	elementalConfig, err := config.ConvertToElementalConfig(hvstConfig)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	// provide HARVESTER_ISO_URL, DEBUG, SILENT
-	ev, err := hvstConfig.ToCosInstallEnv()
-	if err != nil {
-		return nil, nil, err
-	}
-	env := append(os.Environ(), ev...)
-	env = append(env, fmt.Sprintf("HARVESTER_CONFIG=%s", hvstConfigFile))
-	env = append(env, fmt.Sprintf("HARVESTER_INSTALLATION_LOG=%s", defaultLogFilePath))
-	env = append(env, fmt.Sprintf("HARVESTER_STREAMDISK_CLOUDINIT_URL=%s", userDataURL))
-	return env, elementalConfig, nil
 }
 
 type DiskOptionsCache struct {
@@ -775,4 +234,35 @@ func listValidDiskPaths() ([]string, error) {
 		paths = append(paths, option.Value)
 	}
 	return paths, nil
+}
+
+// installOutput prints install messages to the install panel.
+func installOutput(g *gocui.Gui) engine.Output {
+	return engine.OutputFunc(func(msg string) {
+		printToPanel(g, msg, installPanel)
+	})
+}
+
+// installOptions returns the engine.Install options from the console state.
+func (c *Console) installOptions() engine.InstallOptions {
+	return engine.InstallOptions{
+		InstallModeOnly: installModeOnly,
+		WipeDisks: func(cfg *config.HarvesterConfig) []string {
+			options := diskOptionsCache.getWipeDisksOptions(cfg)
+			paths := make([]string, 0, len(options))
+			for _, option := range options {
+				paths = append(paths, option.Value)
+			}
+			return paths
+		},
+		// Enable CTRL-C to stop system from rebooting after installation
+		OnInstalled: func(cancelReboot func()) error {
+			return c.Gui.SetKeybinding("", gocui.KeyCtrlC, gocui.ModNone,
+				func(g *gocui.Gui, v *gocui.View) error {
+					logrus.Info("Auto-reboot cancelled")
+					cancelReboot()
+					return quit(g, v)
+				})
+		},
+	}
 }

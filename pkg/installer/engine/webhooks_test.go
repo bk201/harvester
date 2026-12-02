@@ -1,4 +1,4 @@
-package console
+package engine
 
 import (
 	"io"
