@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 
@@ -1093,8 +1092,6 @@ const (
 )
 
 func Test_getAllValidDiskOptions(t *testing.T) {
-	defer func() { run = host.RunCommand }()
-
 	testCases := []struct {
 		name                        string
 		mockedRunCommandOutput      []byte
@@ -1157,12 +1154,9 @@ func Test_getAllValidDiskOptions(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			run = func(_ *exec.Cmd) ([]byte, error) {
-				return []byte(tc.mockedRunCommandOutput), nil
-			}
-
 			assert := require.New(t)
 			doc := NewDiskOptionsCache()
+			doc.listDisks = func() ([]host.Disk, []host.Disk, error) { return host.ParseDisks([]byte(tc.mockedRunCommandOutput)) }
 			err := doc.refresh()
 			assert.NoError(err, "expected no error while fetching")
 			actualAllValidDiskOptions := doc.getAllValidDiskOptions()
@@ -1173,14 +1167,9 @@ func Test_getAllValidDiskOptions(t *testing.T) {
 }
 
 func Test_getDataDisksOptions(t *testing.T) {
-	defer func() { run = host.RunCommand }()
-
-	run = func(_ *exec.Cmd) ([]byte, error) {
-		return []byte(raidDisks), nil
-	}
-
 	assert := require.New(t)
 	doc := NewDiskOptionsCache()
+	doc.listDisks = func() ([]host.Disk, []host.Disk, error) { return host.ParseDisks([]byte(raidDisks)) }
 	err := doc.refresh()
 	assert.NoError(err, "expected no error while fetching")
 
@@ -1208,14 +1197,9 @@ func Test_getDataDisksOptions(t *testing.T) {
 }
 
 func Test_getWipeDisksOptions(t *testing.T) {
-	defer func() { run = host.RunCommand }()
-
-	run = func(_ *exec.Cmd) ([]byte, error) {
-		return []byte(existingHarvesterInstalls), nil
-	}
-
 	assert := require.New(t)
 	doc := NewDiskOptionsCache()
+	doc.listDisks = func() ([]host.Disk, []host.Disk, error) { return host.ParseDisks([]byte(existingHarvesterInstalls)) }
 	err := doc.refresh()
 	assert.NoError(err, "expected no error while fetching")
 
