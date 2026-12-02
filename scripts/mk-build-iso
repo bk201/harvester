@@ -15,13 +15,19 @@ if [[ -n "${MK_DOCKER_CLI_CONFIG:-}" ]]; then
     )
 fi
 
-docker rm -f "${CONTAINER_NAME}" 2>/dev/null || true
-cleanup() { docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true; }
+docker rm -f -v "${CONTAINER_NAME}" 2>/dev/null || true
+cleanup() { docker rm -f -v "${CONTAINER_NAME}" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
+# elemental builds the ISO root tree under /tmp and relabels it with
+# setfiles. On a Docker daemon with SELinux enabled, the container's
+# overlay root is mounted with a fixed context and setting labels fails
+# with "Operation not supported", so /tmp is an anonymous volume. It is
+# removed with the container (docker rm -v).
 set -x
 docker run --privileged ${MK_DOCKER_RUN_OPTS_TTY} \
     --name ${CONTAINER_NAME} \
+    --mount type=volume,dst=/tmp \
     -v /var/run/docker.sock:/var/run/docker.sock \
     -v "${MK_IMAGE_CACHE_VOLUME}:/image-caches" \
     "${docker_config_args[@]}" \
@@ -49,4 +55,4 @@ docker cp "${CONTAINER_NAME}:${WORKDIR}/dist/artifacts/." "${TOP_DIR}/dist/artif
 docker cp "${CONTAINER_NAME}:${WORKDIR}/dist/harvester-cluster-repo" "${TOP_DIR}/dist/"
 
 trap - EXIT
-docker rm "${CONTAINER_NAME}" >/dev/null
+docker rm -v "${CONTAINER_NAME}" >/dev/null
