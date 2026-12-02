@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/harvester/harvester/pkg/installer/config"
+	"github.com/harvester/harvester/pkg/installer/host"
 	"github.com/harvester/harvester/pkg/installer/preflight"
 	"github.com/harvester/harvester/pkg/installer/util"
 	"github.com/harvester/harvester/pkg/installer/version"
@@ -36,13 +37,6 @@ type UserInputData struct {
 type (
 	IPMask     = net.IPMask
 	ParseError = net.ParseError
-)
-
-const (
-	NICStateNotFound = iota
-	NICStateDown
-	NICStateLowerDown
-	NICStateUP
 )
 
 const (
@@ -118,7 +112,7 @@ func (c *Console) layoutInstall(_ *gocui.Gui) error {
 				logrus.Errorf("error merging config file: %v", err)
 				return
 			}
-			if cfg.Install.Automatic && isFirstConsoleTTY() {
+			if cfg.Install.Automatic && host.IsFirstConsoleTTY() {
 				logrus.Info("Start automatic installation...")
 				// setup InstallMode to ensure that during automatic install
 				// we are only copying binaries and ignoring network / rancherd setup
@@ -1859,7 +1853,7 @@ func addNetworkPanel(c *Console) error {
 	}
 
 	setupNetwork := func() error {
-		return applyNetworks(
+		return host.ApplyNetworks(
 			mgmtNetwork,
 			c.config.Hostname,
 			c.config.Install.IsIPv6Enabled(),
@@ -1878,7 +1872,7 @@ func addNetworkPanel(c *Console) error {
 		c.config.ManagementInterface = mgmtNetwork
 
 		if mgmtNetwork.Method == config.NetworkMethodDHCP {
-			addr, err := getIPThroughDHCP(getManagementInterfaceName(c.config.ManagementInterface))
+			addr, err := host.GetIPThroughDHCP(host.ManagementInterfaceName(c.config.ManagementInterface))
 			if err != nil {
 				return fmt.Sprintf("Requesting IP through DHCP failed: %s", err.Error()), nil
 			}
@@ -1890,7 +1884,7 @@ func addNetworkPanel(c *Console) error {
 			mgmtNetwork.MTU = 0
 		}
 
-		isDefaultRouteExist, err := checkDefaultRoute()
+		isDefaultRouteExist, err := host.CheckDefaultRoute()
 		if err != nil {
 			return fmt.Sprintf("Failed to check default route: %s.", err.Error()), nil
 		}
@@ -1901,7 +1895,7 @@ func addNetworkPanel(c *Console) error {
 		// For dual-stack mode, verify the management bridge has acquired a
 		// non-link-local IPv6 address (via SLAAC or DHCPv6) before proceeding.
 		if ipv6Enabled {
-			if err := checkIPv6Address(config.MgmtInterfaceName, 15*time.Second, 1*time.Second); err != nil {
+			if err := host.CheckIPv6Address(config.MgmtInterfaceName, 15*time.Second, 1*time.Second); err != nil {
 				return err.Error(), nil
 			}
 		}
@@ -1967,12 +1961,12 @@ func addNetworkPanel(c *Console) error {
 		}
 		interfaces := make([]config.NetworkInterface, 0, len(ifaces))
 		for _, iface := range ifaces {
-			switch nicState := getNICState(iface); nicState {
-			case NICStateNotFound:
+			switch nicState := host.GetNICState(iface); nicState {
+			case host.NICStateNotFound:
 				return fmt.Sprintf("NIC %s not found", iface), nil
-			case NICStateDown:
+			case host.NICStateDown:
 				return fmt.Sprintf("NIC %s is down", iface), nil
-			case NICStateLowerDown:
+			case host.NICStateLowerDown:
 				return fmt.Sprintf("NIC %s is down\nNetwork cable isn't plugged in", iface), nil
 			}
 			tmpInterface := config.NetworkInterface{
@@ -2616,7 +2610,7 @@ func getBondModeOptions() ([]widgets.Option, error) {
 
 func getNetworkInterfaceOptions() ([]widgets.Option, error) {
 	options := []widgets.Option{}
-	nics, err := getNICs()
+	nics, err := host.GetNICs()
 	if err != nil {
 		return nil, err
 	}
@@ -2972,7 +2966,7 @@ func addInstallPanel(c *Console) error {
 			// lookup MAC Address to populate device names where needed
 			// lookup device name to populate MAC Address
 			// This needs to happen early, before a possible call to
-			// applyNetworks() in the DHCP case.
+			// host.ApplyNetworks() in the DHCP case.
 			for i := range c.config.ManagementInterface.Interfaces {
 				if err := c.config.ManagementInterface.Interfaces[i].FindNetworkInterfaceNameAndHwAddr(); err != nil {
 					logrus.Error(err)
@@ -2983,22 +2977,22 @@ func addInstallPanel(c *Console) error {
 
 			if c.config.Automatic && c.config.Install.ManagementInterface.Method == config.NetworkMethodDHCP {
 				// Only need to do this for automatic installs, as manual installs will
-				// have already run applyNetworks()
+				// have already run host.ApplyNetworks()
 				printToPanel(c.Gui, "Configuring network...", installPanel)
-				if err := applyNetworks(c.config.ManagementInterface, c.config.Hostname, c.config.Install.IsIPv6Enabled()); err != nil {
+				if err := host.ApplyNetworks(c.config.ManagementInterface, c.config.Hostname, c.config.Install.IsIPv6Enabled()); err != nil {
 					printToPanel(c.Gui, fmt.Sprintf("Can't apply networks: %s", err), installPanel)
 					return
 				}
 			}
 
 			if needToGetVIPFromDHCP(c.config.VipMode, c.config.Vip, c.config.VipHwAddr) {
-				vip, err := getVipThroughDHCP(getManagementInterfaceName(c.config.ManagementInterface), "")
+				vip, err := host.GetVIPThroughDHCP(host.ManagementInterfaceName(c.config.ManagementInterface), "")
 				if err != nil {
 					printToPanel(c.Gui, fmt.Sprintf("fail to get vip: %s", err), installPanel)
 					return
 				}
-				c.config.Vip = vip.ipv4Addr
-				c.config.VipHwAddr = vip.hwAddr
+				c.config.Vip = vip.IPv4Addr
+				c.config.VipHwAddr = vip.HwAddr
 			}
 
 			// If no hostname was provided in the config, this function will
@@ -3007,7 +3001,7 @@ func addInstallPanel(c *Console) error {
 			checkDHCPHostname(c.config, true)
 
 			if c.config.TTY == "" {
-				c.config.TTY = getFirstConsoleTTY()
+				c.config.TTY = host.FirstConsoleTTY()
 			}
 			if c.config.ServerURL != "" {
 				formatted, err := getFormattedServerURL(c.config.ServerURL)
@@ -3044,7 +3038,7 @@ func addInstallPanel(c *Console) error {
 				}
 			}
 
-			isDefaultRouteExist, err := checkDefaultRoute()
+			isDefaultRouteExist, err := host.CheckDefaultRoute()
 			if err != nil {
 				logrus.Error(err)
 				printToPanel(c.Gui, "Failed to check default route.", installPanel)
@@ -3171,7 +3165,7 @@ func addVIPPanel(c *Console) error {
 			spinner := NewSpinner(c.Gui, vipTextPanel, "Requesting IP through DHCP...")
 			spinner.Start()
 			go func(g *gocui.Gui) {
-				vip, err := getVipThroughDHCP(getManagementInterfaceName(c.config.ManagementInterface), hwAddr)
+				vip, err := host.GetVIPThroughDHCP(host.ManagementInterfaceName(c.config.ManagementInterface), hwAddr)
 				if err != nil {
 					spinner.Stop(true, err.Error())
 					g.Update(func(_ *gocui.Gui) error {
@@ -3180,14 +3174,14 @@ func addVIPPanel(c *Console) error {
 					return
 				}
 				spinner.Stop(false, "")
-				c.config.Vip = vip.ipv4Addr
+				c.config.Vip = vip.IPv4Addr
 				c.config.VipMode = selected
-				c.config.VipHwAddr = vip.hwAddr
+				c.config.VipHwAddr = vip.HwAddr
 				g.Update(func(_ *gocui.Gui) error {
-					if err := hwAddrV.SetData(vip.hwAddr); err != nil {
+					if err := hwAddrV.SetData(vip.HwAddr); err != nil {
 						return err
 					}
-					return vipV.SetData(vip.ipv4Addr)
+					return vipV.SetData(vip.IPv4Addr)
 				})
 			}(c.Gui)
 		} else {
@@ -3563,7 +3557,7 @@ func configureInstallModeDHCP(c *Console) {
 	mgmtNetwork.Method = netDef.Method
 	mgmtNetwork.VlanID = netDef.VlanID
 
-	err := applyNetworks(
+	err := host.ApplyNetworks(
 		mgmtNetwork,
 		c.config.Hostname,
 		c.config.Install.IsIPv6Enabled(),
@@ -3573,20 +3567,20 @@ func configureInstallModeDHCP(c *Console) {
 		printToPanel(c.Gui, fmt.Sprintf("error applying network configuration: %s", err.Error()), installPanel)
 	}
 
-	_, err = getIPThroughDHCP(getManagementInterfaceName(c.config.ManagementInterface))
+	_, err = host.GetIPThroughDHCP(host.ManagementInterfaceName(c.config.ManagementInterface))
 	if err != nil {
 		printToPanel(c.Gui, fmt.Sprintf("error getting DHCP address: %s", err.Error()), installPanel)
 	}
 
 	// if need vip via dhcp
 	if c.config.Install.VipMode == config.NetworkMethodDHCP {
-		vip, err := getVipThroughDHCP(getManagementInterfaceName(c.config.ManagementInterface), "")
+		vip, err := host.GetVIPThroughDHCP(host.ManagementInterfaceName(c.config.ManagementInterface), "")
 		if err != nil {
 			printToPanel(c.Gui, fmt.Sprintf("fail to get vip: %s", err), installPanel)
 			return
 		}
-		c.config.Vip = vip.ipv4Addr
-		c.config.VipHwAddr = vip.hwAddr
+		c.config.Vip = vip.IPv4Addr
+		c.config.VipHwAddr = vip.HwAddr
 	}
 }
 

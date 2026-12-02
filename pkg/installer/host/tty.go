@@ -1,4 +1,4 @@
-package console
+package host
 
 import (
 	"os"
@@ -8,7 +8,7 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-func getFirstConsoleTTY() string {
+func FirstConsoleTTY() string {
 	b, err := os.ReadFile("/sys/class/tty/console/active")
 	if err != nil {
 		logrus.Error(err)
@@ -31,11 +31,11 @@ func getFirstConsoleTTY() string {
 	return ""
 }
 
-func isFirstConsoleTTY() bool {
+func IsFirstConsoleTTY() bool {
 	tty := os.Getenv("TTY")
 	logrus.Infof("my tty is %s", tty)
 	if tty == "" {
 		return false
 	}
-	return strings.TrimPrefix(tty, "/dev/") == getFirstConsoleTTY()
+	return strings.TrimPrefix(tty, "/dev/") == FirstConsoleTTY()
 }

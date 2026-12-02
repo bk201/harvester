@@ -1,4 +1,4 @@
-package console
+package host
 
 import (
 	"context"
@@ -14,9 +14,9 @@ import (
 
 const tempMacvlanPrefix = "macvlan-"
 
-type vipAddr struct {
-	hwAddr   string
-	ipv4Addr string
+type VIPAddr struct {
+	HwAddr   string
+	IPv4Addr string
 }
 
 func createMacvlan(name, hwAddr string) (netlink.Link, error) {
@@ -79,13 +79,13 @@ func deleteMacvlan(l netlink.Link) error {
 	return nil
 }
 
-func getVipThroughDHCP(iface, hwAddr string) (*vipAddr, error) {
+func GetVIPThroughDHCP(iface, hwAddr string) (*VIPAddr, error) {
 	l, err := createMacvlan(iface, hwAddr)
 	if err != nil {
 		return nil, err
 	}
 
-	ip, err := getIPThroughDHCP(l.Attrs().Name)
+	ip, err := GetIPThroughDHCP(l.Attrs().Name)
 	if err != nil {
 		removeMacvlan(l)
 		return nil, err
@@ -95,13 +95,13 @@ func getVipThroughDHCP(iface, hwAddr string) (*vipAddr, error) {
 		return nil, err
 	}
 
-	return &vipAddr{
-		hwAddr:   l.Attrs().HardwareAddr.String(),
-		ipv4Addr: ip.String(),
+	return &VIPAddr{
+		HwAddr:   l.Attrs().HardwareAddr.String(),
+		IPv4Addr: ip.String(),
 	}, nil
 }
 
-func getIPThroughDHCP(iface string) (net.IP, error) {
+func GetIPThroughDHCP(iface string) (net.IP, error) {
 	broadcast, err := nclient4.New(iface)
 	if err != nil {
 		return nil, err

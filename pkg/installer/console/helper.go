@@ -2,15 +2,12 @@ package console
 
 import (
 	"fmt"
-	"os"
-	"os/exec"
 
 	"github.com/jroimartin/gocui"
-	yipSchema "github.com/rancher/yip/pkg/schema"
 	"github.com/sirupsen/logrus"
-	"gopkg.in/yaml.v3"
 
 	"github.com/harvester/harvester/pkg/installer/config"
+	"github.com/harvester/harvester/pkg/installer/host"
 	"github.com/harvester/harvester/pkg/installer/util"
 	"github.com/harvester/harvester/pkg/installer/widgets"
 )
@@ -84,7 +81,7 @@ func (p *passwordWrapper) passwordConfirmVKeyEnter(_ *gocui.Gui, _ *gocui.View) 
 		return err
 	}
 	p.c.config.Password = encrypted
-	out, err := applyPassword(loginUser, encrypted)
+	out, err := host.ApplyPassword(loginUser, encrypted)
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, out)
 	}
@@ -107,45 +104,4 @@ func (p *passwordWrapper) passwordConfirmVKeyEscape(_ *gocui.Gui, _ *gocui.View)
 		return showNext(p.c, askRolePanel)
 	}
 	return showNext(p.c, askCreatePanel)
-}
-
-func applyPassword(username, passwordHash string) ([]byte, error) {
-	user := yipSchema.User{
-		Name:         username,
-		PasswordHash: passwordHash,
-	}
-	if !user.Exists() {
-		return []byte(fmt.Sprintf("user %s doesn't exist.. skip password configuration", user.Name)), nil
-	}
-
-	conf := &yipSchema.YipConfig{
-		Name: "User Password Configuration",
-		Stages: map[string][]yipSchema.Stage{
-			"live": {
-				yipSchema.Stage{
-					Users: map[string]yipSchema.User{
-						username: user,
-					},
-				},
-			},
-		},
-	}
-	bytes, err := yaml.Marshal(conf)
-	if err != nil {
-		return nil, err
-	}
-
-	liveFile, err := os.CreateTemp("/tmp", "live.XXXXXXXX")
-	if err != nil {
-		return nil, err
-	}
-	defer os.Remove(liveFile.Name()) //nolint:errcheck
-	if _, err := liveFile.Write(bytes); err != nil {
-		return nil, err
-	}
-
-	// #nosec G204
-	cmd := exec.Command("/usr/bin/yip", "-s", "live", liveFile.Name())
-	cmd.Env = os.Environ()
-	return cmd.CombinedOutput()
 }

@@ -1,4 +1,4 @@
-package console
+package host
 
 import (
 	"fmt"
@@ -15,6 +15,14 @@ import (
 	"github.com/dell/goiscsi"
 
 	"github.com/harvester/harvester/pkg/installer/config"
+)
+
+// NIC states returned by GetNICState.
+const (
+	NICStateNotFound = iota
+	NICStateDown
+	NICStateLowerDown
+	NICStateUP
 )
 
 func isDefaultRoute(r netlink.Route) bool {
@@ -34,7 +42,7 @@ func isDefaultRoute(r netlink.Route) bool {
 	return false
 }
 
-func checkDefaultRoute() (bool, error) {
+func CheckDefaultRoute() (bool, error) {
 	routes, err := netlink.RouteList(nil, syscall.AF_INET)
 	if err != nil {
 		logrus.Errorf("Failed to list routes: %s", err.Error())
@@ -59,7 +67,7 @@ func checkDefaultRoute() (bool, error) {
 	return false, nil
 }
 
-func applyNetworks(network config.Network, hostname string, ipv6Enabled bool) error {
+func ApplyNetworks(network config.Network, hostname string, ipv6Enabled bool) error {
 	if err := config.RestoreOriginalNetworkConfig(); err != nil {
 		return err
 	}
@@ -114,7 +122,7 @@ func applyNetworks(network config.Network, hostname string, ipv6Enabled bool) er
 		}
 	}
 
-	if err := applyKernelIPv6(ipv6Enabled); err != nil {
+	if err := ApplyKernelIPv6(ipv6Enabled); err != nil {
 		return err
 	}
 
@@ -145,7 +153,7 @@ func applyNetworks(network config.Network, hostname string, ipv6Enabled bool) er
 }
 
 func upAllLinks() error {
-	nics, err := getNICs()
+	nics, err := GetNICs()
 	if err != nil {
 		return err
 	}
@@ -158,7 +166,7 @@ func upAllLinks() error {
 	return nil
 }
 
-func getNICs() ([]netlink.Link, error) {
+func GetNICs() ([]netlink.Link, error) {
 	var nics, vlanNics []netlink.Link
 
 	links, err := netlink.LinkList()
@@ -190,7 +198,7 @@ func getNICs() ([]netlink.Link, error) {
 	return filterISCSIInterfaces(nics, vlanNics, sessions)
 }
 
-func getNICState(name string) int {
+func GetNICState(name string) int {
 	link, err := netlink.LinkByName(name)
 	if err != nil {
 		return NICStateNotFound
@@ -206,7 +214,7 @@ func getNICState(name string) int {
 	return NICStateUP
 }
 
-func getManagementInterfaceName(mgmtInterface config.Network) string {
+func ManagementInterfaceName(mgmtInterface config.Network) string {
 	mgmtName := config.MgmtInterfaceName
 	vlanID := mgmtInterface.VlanID
 	if vlanID >= 2 && vlanID <= 4094 {
@@ -249,7 +257,7 @@ func filterISCSIInterfaces(nics, vlanNics []netlink.Link, sessions []goiscsi.ISC
 func filterNICSBySession(hwDeviceMap map[string]netlink.Link, links []netlink.Link, sessionMap map[string]string) error {
 	for _, link := range links {
 		logrus.Debugf("checking if link %s is in use", link.Attrs().Name)
-		if getNICState(link.Attrs().Name) == NICStateUP {
+		if GetNICState(link.Attrs().Name) == NICStateUP {
 			iface, err := net.InterfaceByName(link.Attrs().Name)
 			if err != nil {
 				return fmt.Errorf("error fetching interface details: %v", err)
@@ -278,12 +286,12 @@ func filterNICSBySession(hwDeviceMap map[string]netlink.Link, links []netlink.Li
 	return nil
 }
 
-// applyKernelIPv6 enables (enabled=true) or disables (enabled=false) IPv6 in the
+// ApplyKernelIPv6 enables (enabled=true) or disables (enabled=false) IPv6 in the
 // running kernel by writing the disable_ipv6 sysctls. Called at the cluster-CIDR
 // confirm step so the live installer session matches the chosen networking mode.
 // For dual-stack (enabled=true) any sysctl failure is returned as a hard error.
 // For IPv4-only (enabled=false) failures are logged as warnings only.
-func applyKernelIPv6(enabled bool) error {
+func ApplyKernelIPv6(enabled bool) error {
 	value := "0"
 	if !enabled {
 		value = "1"
@@ -304,11 +312,11 @@ func applyKernelIPv6(enabled bool) error {
 	return nil
 }
 
-// checkIPv6Address verifies that ifaceName has at least one non-link-local,
+// CheckIPv6Address verifies that ifaceName has at least one non-link-local,
 // non-loopback IPv6 unicast address assigned. It polls for up to maxWait,
 // sleeping pollInterval between attempts, to allow time for SLAAC assignment.
 // Returns an error if no qualifying address is found within the deadline.
-func checkIPv6Address(ifaceName string, maxWait, pollInterval time.Duration) error {
+func CheckIPv6Address(ifaceName string, maxWait, pollInterval time.Duration) error {
 	deadline := time.Now().Add(maxWait)
 	for {
 		iface, err := net.InterfaceByName(ifaceName)
