@@ -25,7 +25,7 @@ This enhancement splits the installer into two processes. A **server** (`harvest
 - A new console client built with Bubble Tea that covers both the install wizard and the post-install dashboard, with the same flows and key bindings as today, and that talks to the server only through the API.
 - Automatic installs run entirely in the server; any client that attaches shows progress.
 - The API is designed so a remote client (TCP, TLS, token) can be added later without changing the endpoints.
-- The current gocui UI stays available as a fallback for one release.
+- The gocui UI, the `widgets` package, the `gocui` dependency and the `termbox-go` replace directive are removed.
 
 ### Non-goals
 
@@ -56,7 +56,7 @@ On an installed node, the console shows the management URL, cluster status and n
 - Keys: Enter or Down moves to the next field, Up to the previous one, Esc goes back a page, Tab opens a drop-down, Space toggles multi-select items, F12 opens the shell prompt on the dashboard.
 - Long checks (applying the network, DHCP for the VIP, NTP probes, pinging the management address, fetching SSH keys or the remote config) show a spinner and can no longer freeze the UI.
 - During install, the log view can be scrolled back.
-- The kernel command line option `harvester.installer.ui=legacy` starts the old gocui UI instead. `harvester.installer.disable=true` keeps its current meaning and disables both the server and the client.
+- `harvester.installer.disable=true` keeps its current meaning and disables both the server and the client. There is no option to start the old gocui UI.
 
 ### API changes
 
@@ -147,7 +147,8 @@ The installer runs on the Linux virtual console and on serial consoles, both wit
 - Bubble Tea, Lip Gloss, Bubbles and their dependencies are added to `go.mod` and `vendor/`. This raises `github.com/mattn/go-runewidth` (0.0.16 to 0.0.31), `github.com/rivo/uniseg` (0.4.7 to a 0.4.8 pre-release) and `github.com/dustin/go-humanize` (1.0.1 to 1.1.0), which other dependencies of the module also use.
 - A new `harvester-installer.service` unit (in `/usr/lib/systemd/system`, so upgrades replace it) runs the server. It is not enabled: the getty drop-in that `setup-installer.sh` writes on every boot for the installer console wants it. The server therefore runs exactly when the installer console does, and `harvester.installer.disable` and the choice of console work as today, also on installed nodes, where `/etc/systemd` persists.
 - `start-installer.sh` waits for the socket, then runs `harvester-installer ui`. The client exits with 0 only after an unlock (F12 and the admin password) or after the reboot that follows an install is cancelled with Ctrl+C; only then does the script start a shell, as today. On any error it exits after a short pause and agetty starts it again; the server, and an install it runs, are not affected.
-- `harvester.installer.ui=legacy` on the kernel command line starts the legacy UI instead, and the server is then not started. There is no automatic fallback to the legacy UI when the client fails: the legacy UI would start its own automatic install next to the server's.
+- `harvester-installer` without a subcommand runs `ui`, so typing `harvester-installer` in a shell still opens the installer or the dashboard.
+- The gocui UI is not kept as a fallback. A fallback would have to be chosen on the kernel command line, because the legacy UI must never run next to the server (both would start an automatic install), and keeping it would mean keeping two UIs, `gocui` and the forked `termbox-go` in sync with every new wizard step.
 - The console used for the install (passed to `harv-install` as `HARVESTER_TTY` for the installed system's kernel arguments) is detected by the server as it is today, from `/sys/class/tty/console/active`.
 
 #### Licensing
@@ -159,8 +160,8 @@ All modules linked into the client are under MIT or BSD-3-Clause licences: Bubbl
 1. Extract the UI-free backend from `pkg/installer/console` with no behaviour change; the gocui UI calls the new packages. Small bug fixes found during the analysis land first as separate commits.
 2. Add the server, the API client and the `serve` subcommand, plus a small `harvester-installer ctl` command for driving the server without a UI.
 3. Build the Bubble Tea client and the `ui` subcommand.
-4. Package the server unit in the ISO and switch the default, keeping the legacy UI as a fallback.
-5. After one release, remove the gocui UI, the `widgets` package, the `gocui` dependency and the `termbox-go` replace directive.
+4. Package the server unit in the ISO and switch the default.
+5. Remove the gocui UI, the `widgets` package, the `gocui` dependency and the `termbox-go` replace directive.
 
 #### Feasibility spike
 
@@ -206,7 +207,7 @@ Conclusions:
 - HTTP handler tests with fake host operations, and tests for the event stream.
 - Client tests: the Bubble Tea models are driven with key messages against a fake API client, and every screen is checked to fit in 80x24.
 - A check that no client view uses Bold with a bright colour, a bright background, underline, italic, or a glyph outside the console font.
-- Install tests in local VMs: create, join, install binaries only, configure an installed node, automatic install with a `config_url`, dashboard and F12 to shell, the legacy fallback, on both the VGA console and a serial console. The existing `install-test.yaml` workflow covers the automatic install path.
+- Install tests in local VMs: create, join, install binaries only, configure an installed node, automatic install with a `config_url`, dashboard and F12 to shell, on both the VGA console and a serial console. The existing `install-test.yaml` workflow covers the automatic install path.
 
 ### Upgrade strategy
 
@@ -218,7 +219,6 @@ Open questions:
 
 - Whether the dependency updates that Bubble Tea brings into the module (`go-runewidth`, `uniseg`, `go-humanize`) are acceptable, or should wait for Renovate.
 - Whether the client should stay a subcommand of `harvester-installer` or become its own binary.
-- Whether the legacy UI fallback should be kept for more than one release.
 
 Bugs found while analysing the current code, fixed separately:
 

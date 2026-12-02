@@ -275,8 +275,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.err = msg.err.Error()
 			return m, nil
 		}
-		// As in the legacy console, cancelling the reboot leaves the
-		// installer for a shell.
+		// Cancelling the reboot leaves the installer for a shell.
 		m.Shell = true
 		return m, tea.Quit
 	case tea.KeyPressMsg:

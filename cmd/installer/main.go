@@ -10,26 +10,25 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/harvester/harvester/pkg/installer/config"
-	"github.com/harvester/harvester/pkg/installer/console"
 	"github.com/harvester/harvester/pkg/installer/version"
 )
 
 func main() {
+	ui := uiCommand()
 	cmd := &cli.Command{
 		Name:    "harvester-installer",
 		Version: version.FriendlyVersion(),
 		Usage:   "Console application to install Harvester",
 		UsageText: `harvester-installer [global options] [command [command options]]
 
-Executes the Harvester installer if no command is specified.`,
+Runs the ui command if no command is specified.`,
 
-		Action: func(context.Context, *cli.Command) error {
-			return console.RunConsole()
-		},
+		Flags:  ui.Flags,
+		Action: ui.Action,
 
 		Commands: []*cli.Command{
 			serveCommand(),
-			uiCommand(),
+			ui,
 			ctlCommand(),
 			{
 				Name:  "generate-network-config",

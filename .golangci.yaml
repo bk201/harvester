@@ -28,8 +28,6 @@ linters:
               desc: the installer client must use the installer API
             - pkg: github.com/harvester/harvester/pkg/installer/server
               desc: the installer client must use the installer API
-            - pkg: github.com/harvester/harvester/pkg/installer/console
-              desc: the installer client must use the installer API
             - pkg: github.com/harvester/harvester/pkg/installer/dashboard
               desc: the installer client must use the installer API
             - pkg: github.com/harvester/harvester/pkg/installer/validate

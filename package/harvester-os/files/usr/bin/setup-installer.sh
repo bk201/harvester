@@ -10,19 +10,12 @@ create_drop_in()
 
   echo "Create installer drop-in in ${DROP_IN_DIRECTORY}..."
   mkdir -p ${DROP_IN_DIRECTORY} 
-  {
-  # The console runs a client of the installer API server, except with
-  # the legacy UI, which must not run next to the server: both would start
-  # an automatic install.
-  if ! grep -q "harvester.installer.ui=legacy" /proc/cmdline; then
-    cat <<"EOF"
+  # The console runs a client of the installer API server.
+  cat > "${DROP_IN_DIRECTORY}/override.conf" <<"EOF"
 [Unit]
 Wants=harvester-installer.service
 After=harvester-installer.service
 
-EOF
-  fi
-  cat <<"EOF"
 [Service]
 EnvironmentFile=-/etc/rancher/installer/env
 
@@ -50,7 +43,6 @@ ExecStart=
 # override with the new command
 ExecStart=-/sbin/agetty -n -l /usr/bin/start-installer.sh %I $TERM
 EOF
-  } > "${DROP_IN_DIRECTORY}/override.conf"
 
 }
 

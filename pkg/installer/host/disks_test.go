@@ -1,29 +1,13 @@
-package console
+package host
 
 import (
-	"net"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/harvester/harvester/pkg/installer/config"
-	"github.com/harvester/harvester/pkg/installer/host"
-	"github.com/harvester/harvester/pkg/installer/widgets"
 )
 
-func TestF(t *testing.T) {
-	ifaces, _ := net.Interfaces()
-	for _, i := range ifaces {
-		addrs, _ := i.Addrs()
-		// handle err
-		for _, addr := range addrs {
-			if v, ok := addr.(*net.IPNet); ok && !v.IP.IsLoopback() && v.IP.To4() != nil {
-				t.Log(v.IP.String())
-			}
-		}
-	}
-}
-
+// Output of `lsblk -J -o NAME,SIZE,TYPE,WWN,SERIAL,LABEL` on test hosts.
 const (
 	sampleSerialDiskOutput = `
 {
@@ -899,131 +883,61 @@ const (
 }`
 )
 
-func Test_getAllValidDiskOptions(t *testing.T) {
+func TestParseDisks(t *testing.T) {
 	testCases := []struct {
-		name                        string
-		mockedRunCommandOutput      []byte
-		expectedAllValidDiskOptions []widgets.Option
+		name          string
+		lsblk         string
+		wantAll       []Disk
+		wantInstalled []Disk
 	}{
 		{
-			name:                   "Disks with serial number",
-			mockedRunCommandOutput: []byte(sampleSerialDiskOutput),
-			expectedAllValidDiskOptions: []widgets.Option{
-				{
-					Value: "/dev/sda",
-					Text:  "sda 250G",
-				},
-			},
+			name:    "disks with the same serial number",
+			lsblk:   sampleSerialDiskOutput,
+			wantAll: []Disk{{Path: "/dev/sda", Text: "sda 250G"}},
 		},
 		{
-			name:                   "Disks with existing data",
-			mockedRunCommandOutput: []byte(reinstallDisks),
-			expectedAllValidDiskOptions: []widgets.Option{
-				{
-					Value: "/dev/sda",
-					Text:  "sda 10G",
-				},
-				{
-					Value: "/dev/vda",
-					Text:  "vda 250G",
-				},
-			},
+			name:    "disks with existing data",
+			lsblk:   reinstallDisks,
+			wantAll: []Disk{{Path: "/dev/sda", Text: "sda 10G"}, {Path: "/dev/vda", Text: "vda 250G"}},
 		},
 		{
-			name:                   "Disks on existing installs",
-			mockedRunCommandOutput: []byte(preInstalledMultiPath),
-			expectedAllValidDiskOptions: []widgets.Option{
-				{
-					Value: "/dev/sda",
-					Text:  "sda 250G",
-				},
-			},
+			name:    "multipath disk on an existing install",
+			lsblk:   preInstalledMultiPath,
+			wantAll: []Disk{{Path: "/dev/sda", Text: "sda 250G"}},
 		},
 		{
-			name:                   "RAID disks",
-			mockedRunCommandOutput: []byte(raidDisks),
-			expectedAllValidDiskOptions: []widgets.Option{
-				{
-					Value: "/dev/sda",
-					Text:  "sda 447.1G",
-				},
-				{
-					Value: "/dev/sdb",
-					Text:  "sdb 447.1G",
-				},
-			},
+			name:    "RAID disks with the same serial number and different WWNs",
+			lsblk:   raidDisks,
+			wantAll: []Disk{{Path: "/dev/sda", Text: "sda 447.1G"}, {Path: "/dev/sdb", Text: "sdb 447.1G"}},
 		},
 		{
-			name:                        "No Valid Disks",
-			mockedRunCommandOutput:      []byte(noValidDisks),
-			expectedAllValidDiskOptions: []widgets.Option(nil),
+			name:  "existing Harvester installs",
+			lsblk: existingHarvesterInstalls,
+			wantAll: []Disk{
+				{Path: "/dev/nvme0n1", Text: "nvme0n1 1.8T"},
+				{Path: "/dev/sda", Text: "sda 838.1G"},
+				{Path: "/dev/sdb", Text: "sdb 3.8G"},
+				{Path: "/dev/sdc", Text: "sdc 250G"},
+			},
+			wantInstalled: []Disk{{Path: "/dev/sdc", Text: "sdc 250G"}},
+		},
+		{
+			name:  "no valid disks",
+			lsblk: noValidDisks,
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert := require.New(t)
-			doc := NewDiskOptionsCache()
-			doc.listDisks = func() ([]host.Disk, []host.Disk, error) { return host.ParseDisks([]byte(tc.mockedRunCommandOutput)) }
-			err := doc.refresh()
-			assert.NoError(err, "expected no error while fetching")
-			actualAllValidDiskOptions := doc.getAllValidDiskOptions()
-			assert.NoError(err, "expected no error while getting all valid disk options")
-			assert.Equal(tc.expectedAllValidDiskOptions, actualAllValidDiskOptions)
+			all, installed, err := ParseDisks([]byte(tc.lsblk))
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantAll, all)
+			assert.Equal(t, tc.wantInstalled, installed)
 		})
 	}
 }
 
-func Test_getDataDisksOptions(t *testing.T) {
-	assert := require.New(t)
-	doc := NewDiskOptionsCache()
-	doc.listDisks = func() ([]host.Disk, []host.Disk, error) { return host.ParseDisks([]byte(raidDisks)) }
-	err := doc.refresh()
-	assert.NoError(err, "expected no error while fetching")
-
-	hvstConfig := config.NewHarvesterConfig()
-
-	// Set the first disk option as installation disk
-	hvstConfig.Install.Device = doc.getAllValidDiskOptions()[0].Value
-	assert.Equal(
-		[]widgets.Option{
-			{Value: "/dev/sda", Text: "Use the installation disk (sda 447.1G)"},
-			{Value: "/dev/sdb", Text: "sdb 447.1G"},
-		},
-		doc.getDataDiskOptions(hvstConfig),
-	)
-
-	// Change the installation disk to the second disk option
-	hvstConfig.Install.Device = doc.getAllValidDiskOptions()[1].Value
-	assert.Equal(
-		[]widgets.Option{
-			{Value: "/dev/sdb", Text: "Use the installation disk (sdb 447.1G)"},
-			{Value: "/dev/sda", Text: "sda 447.1G"},
-		},
-		doc.getDataDiskOptions(hvstConfig),
-	)
-}
-
-func Test_getWipeDisksOptions(t *testing.T) {
-	assert := require.New(t)
-	doc := NewDiskOptionsCache()
-	doc.listDisks = func() ([]host.Disk, []host.Disk, error) { return host.ParseDisks([]byte(existingHarvesterInstalls)) }
-	err := doc.refresh()
-	assert.NoError(err, "expected no error while fetching")
-
-	hvstConfig := config.NewHarvesterConfig()
-	assert.Equal(
-		[]widgets.Option{
-			{Value: "/dev/sdc", Text: "sdc 250G"},
-		},
-		doc.getWipeDisksOptions(hvstConfig),
-	)
-
-	hvstConfig.Install.Device = "/dev/sdc"
-	hvstConfig.Install.DataDisk = ""
-	assert.Equal([]widgets.Option(nil), doc.getWipeDisksOptions(hvstConfig), "expected to skip installation disk")
-
-	hvstConfig.Install.Device = ""
-	hvstConfig.Install.DataDisk = "/dev/sdc"
-	assert.Equal([]widgets.Option(nil), doc.getWipeDisksOptions(hvstConfig), "expected to skip data disk")
+func TestParseDisksInvalidJSON(t *testing.T) {
+	_, _, err := ParseDisks([]byte("not json"))
+	assert.Error(t, err)
 }
