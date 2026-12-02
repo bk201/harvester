@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -120,13 +121,17 @@ func (c *Collector) getVIP() string {
 	}
 
 	out, err := exec.Command("/bin/sh", "-c", cmd).Output()
-	outStr := string(out)
 	if err != nil {
-		logrus.Errorf(err.Error(), outStr)
+		var stderr []byte
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			stderr = exitErr.Stderr
+		}
+		logrus.Errorf("failed to get the VIP: %v: %s", err, strings.TrimSpace(string(stderr)))
 		return ""
 	}
 
-	return outStr
+	return string(out)
 }
 
 // GetNodeInfo returns the hostname of the node and the IPv4 address of the
