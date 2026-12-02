@@ -8,7 +8,6 @@ import (
 
 	"github.com/harvester/harvester/pkg/installer/config"
 	"github.com/harvester/harvester/pkg/installer/engine"
-	"github.com/harvester/harvester/pkg/installer/host"
 	"github.com/harvester/harvester/pkg/installer/preflight"
 )
 
@@ -158,8 +157,10 @@ func LoadInstalledConfig() (*config.HarvesterConfig, error) {
 // start without the wizard: for an automatic configuration of an installed
 // node, or for an automatic install on the first console. Merging the
 // kernel parameters can fail; the error is returned and cfg is then
-// incomplete. Other errors are logged.
-func ApplyBootConfig(cfg *config.HarvesterConfig, st *State) (bool, error) {
+// incomplete. Other errors are logged. firstConsole reports whether this
+// installer runs on the first console; it is only called for an automatic
+// install, which starts on the first console only.
+func ApplyBootConfig(cfg *config.HarvesterConfig, st *State, firstConsole func() bool) (bool, error) {
 	startInstall := false
 
 	// if already installed then lets check if cloud init allows us to provision
@@ -179,7 +180,7 @@ func ApplyBootConfig(cfg *config.HarvesterConfig, st *State) (bool, error) {
 		if err := cfg.Merge(bootConfig); err != nil {
 			return false, err
 		}
-		if bootConfig.Install.Automatic && host.IsFirstConsoleTTY() {
+		if bootConfig.Install.Automatic && firstConsole() {
 			logrus.Info("Start automatic installation...")
 			// setup InstallMode to ensure that during automatic install
 			// we are only copying binaries and ignoring network / rancherd setup

@@ -75,7 +75,7 @@ func (c *Console) layoutInstall(_ *gocui.Gui) error {
 		c.config.OS.Modules = []string{"kvm", "vhost_net"}
 
 		var startInstall bool
-		startInstall, err = session.ApplyBootConfig(c.config, sessionState)
+		startInstall, err = session.ApplyBootConfig(c.config, sessionState, host.IsFirstConsoleTTY)
 		if err != nil {
 			// As before, the panels are not shown and no error is returned.
 			logrus.Errorf("error merging config file: %v", err)
