@@ -64,14 +64,15 @@ There are no changes to Harvester's Kubernetes API or CRDs. The installer gets a
 
 | Area | Endpoints |
 |---|---|
-| System | `GET /v1/system` (mode, version, automatic flag, preflight warnings, console), `POST /v1/system/reboot` |
-| Session | `GET /v1/config` (secrets masked), `PATCH /v1/config`, `GET /v1/wizard` (ordered step list), `POST /v1/wizard/steps/{step}` (validate the step and run its side effects), `POST /v1/session/lease` |
-| Inventory | `GET /v1/disks`, `GET /v1/nics`, `GET /v1/hostname/suggested` |
-| Operations | `GET /v1/operations/{id}`, `GET /v1/operations/{id}/events` |
-| Install | `POST /v1/install`, `GET /v1/install`, `GET /v1/install/events`, `POST /v1/install/cancel-reboot` |
+| System | `GET /v1/system` (mode, version, already installed, binaries only, automatic, preflight warnings, console), `POST /v1/system/reboot`, `POST /v1/preflight/ack` |
+| Session | `POST /v1/session/lease`, `DELETE /v1/session/lease`, `GET /v1/config` (secrets masked), `PATCH /v1/config` (JSON merge patch), `POST /v1/config/validate` |
+| Inventory | `GET /v1/disks`, `GET /v1/nics` |
+| Operations | `POST /v1/operations/apply-network`, `POST /v1/operations/check-ntp`, `POST /v1/operations/vip-dhcp`, `GET /v1/operations/{id}`, `GET /v1/operations/{id}/events` |
+| Install | `POST /v1/install`, `GET /v1/install`, `GET /v1/install/events` (log and status), `POST /v1/install/cancel-reboot` |
 | Dashboard | `GET /v1/dashboard`, `GET /v1/dashboard/events`, `POST /v1/console/unlock` |
+| Wizard (with the client, not built yet) | `GET /v1/wizard` (ordered step list for the mode and role), `POST /v1/wizard/steps/{step}` (validate a step, returning field-keyed errors) |
 
-Step endpoints return either field-keyed validation errors or an operation ID for long-running work. Only one client at a time holds the controller lease and may change the session; other clients are read-only.
+Only one client at a time holds the session lease and may change the session; it renews the 60-second lease with its token and sends the token in the `X-Installer-Lease` header. Other clients can read and follow events. `PATCH /v1/config` rejects unknown fields and keeps the current value of secrets sent back masked. Operations change the live system in the background and report through their event stream. Events have increasing IDs; the server keeps the last 50000, so a client that connects late or reconnects with `Last-Event-ID` gets what it missed. The install runs on a copy of the draft config and runs once per server start, as in the console. Without a user interface, `harvester-installer ctl` drives the same API.
 
 ## Design
 
