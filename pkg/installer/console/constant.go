@@ -111,6 +111,4 @@ const (
 	persistentSizeNote     = "Note: persistent partition stores data like system package and container images, not the VM data. \nYou can specify a size like 200Gi or 153600Mi. \nLeave it blank to use the default value."
 	skipLonghornNote       = "Note: No Longhorn default disk will be created on this node. All remaining space stays in COS_PERSISTENT.\nYou can add a Longhorn disk after install."
 	createLonghornNote     = "Note: The remaining space on the data disk is used as the Longhorn default disk."
-
-	defaultHostname = "rancher"
 )

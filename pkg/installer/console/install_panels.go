@@ -17,7 +17,6 @@ import (
 	"github.com/harvester/harvester/pkg/installer/config"
 	"github.com/harvester/harvester/pkg/installer/engine"
 	"github.com/harvester/harvester/pkg/installer/host"
-	"github.com/harvester/harvester/pkg/installer/preflight"
 	"github.com/harvester/harvester/pkg/installer/util"
 	"github.com/harvester/harvester/pkg/installer/validate"
 	"github.com/harvester/harvester/pkg/installer/version"
@@ -43,7 +42,6 @@ type (
 
 const (
 	ErrMsgMTUShouldBeANumber string = "MTU should be a number."
-	ErrMsgNoDefaultRoute     string = "No default route found. Please check the router setting on the DHCP server."
 )
 
 var (
@@ -61,22 +59,6 @@ var (
 	preflightAck      bool
 	diskOptionsCache  *DiskOptionsCache = NewDiskOptionsCache()
 )
-
-func (c *Console) doNetworkSpeedCheck(interfaces []config.NetworkInterface) (warnings []string) {
-	for _, iface := range interfaces {
-		msg, err := preflight.NetworkSpeedCheck{Dev: iface.Name}.Run()
-		if err != nil {
-			// Preflight checks that fail to run at all are
-			// logged, rather than killing the installer
-			logrus.Error(err)
-			continue
-		}
-		if len(msg) > 0 {
-			warnings = append(warnings, msg)
-		}
-	}
-	return
-}
 
 func (c *Console) layoutInstall(_ *gocui.Gui) error {
 	var err error
@@ -1653,7 +1635,7 @@ func addHostnamePanel(c *Console) error {
 		// On the first run through the interactive installer, the hostname is
 		// not yet set in the harvester config, but we might have been given
 		// a new hostname via DHCP...
-		checkDHCPHostname(c.config, false)
+		host.CheckDHCPHostname(c.config, false)
 		hostnameV.Value = c.config.Hostname
 		return c.setContentByName(titlePanel, hostnameTitle)
 	}
@@ -1800,7 +1782,7 @@ func addNetworkPanel(c *Console) error {
 		bondNoteV.Focus = false
 		bondNoteMsg := bondNote
 		// This is just for display purposes on the network screen
-		for _, warning := range c.doNetworkSpeedCheck(mgmtNetwork.Interfaces) {
+		for _, warning := range engine.NetworkSpeedWarnings(mgmtNetwork.Interfaces) {
 			bondNoteMsg += "\n" + warning
 		}
 		return c.setContentByName(bondNotePanel, bondNoteMsg)
@@ -1889,7 +1871,7 @@ func addNetworkPanel(c *Console) error {
 			return fmt.Sprintf("Failed to check default route: %s.", err.Error()), nil
 		}
 		if !isDefaultRouteExist && mgmtNetwork.Method == config.NetworkMethodDHCP {
-			return ErrMsgNoDefaultRoute, nil
+			return engine.ErrMsgNoDefaultRoute, nil
 		}
 
 		// For dual-stack mode, verify the management bridge has acquired a
@@ -2928,160 +2910,14 @@ func addInstallPanel(c *Console) error {
 	installV := widgets.NewPanel(c.Gui, installPanel)
 	installV.PreShow = func() error {
 		go func() {
-			// Legacy BIOS systems are no longer supported
-			biosCheck := preflight.BIOSCheck{}
-			if msg, _ := biosCheck.Run(); len(msg) > 0 {
-				logrus.Error(msg)
-				printToPanel(c.Gui, msg, installPanel)
-				return
-			}
-
-			// in alreadyInstalled mode and auto configuration, the network is not available
-			if alreadyInstalled && c.config.Automatic && c.config.ManagementInterface.Method == "dhcp" {
-				configureInstallModeDHCP(c)
-			}
-
-			// Need to merge remote config first
-			logrus.Info("Local config: ", c.config)
-			if c.config.Install.ConfigURL != "" {
-				printToPanel(c.Gui, fmt.Sprintf("Fetching %s...", c.config.Install.ConfigURL), installPanel)
-				remoteConfig, err := engine.RetryRemoteConfig(c.config.Install.ConfigURL, installOutput(c.Gui))
-				if err != nil {
-					logrus.Error(err)
-					printToPanel(c.Gui, err.Error(), installPanel)
-					return
-				}
-				logrus.Info("Remote config: ", remoteConfig)
-				if err := c.config.Merge(*remoteConfig); err != nil {
-					printToPanel(c.Gui, fmt.Sprintf("fail to merge config: %s", err), installPanel)
-					return
-				}
-				logrus.Info("Local config (merged): ", c.config)
-			}
-
-			// case insensitive for network method and vip mode
-			c.config.ManagementInterface.Method = strings.ToLower(c.config.ManagementInterface.Method)
-			c.config.VipMode = strings.ToLower(c.config.VipMode)
-
-			// lookup MAC Address to populate device names where needed
-			// lookup device name to populate MAC Address
-			// This needs to happen early, before a possible call to
-			// host.ApplyNetworks() in the DHCP case.
-			for i := range c.config.ManagementInterface.Interfaces {
-				if err := c.config.ManagementInterface.Interfaces[i].FindNetworkInterfaceNameAndHwAddr(); err != nil {
-					logrus.Error(err)
-					printToPanel(c.Gui, err.Error(), installPanel)
-					return
-				}
-			}
-
-			if c.config.Automatic && c.config.Install.ManagementInterface.Method == config.NetworkMethodDHCP {
-				// Only need to do this for automatic installs, as manual installs will
-				// have already run host.ApplyNetworks()
-				printToPanel(c.Gui, "Configuring network...", installPanel)
-				if err := host.ApplyNetworks(c.config.ManagementInterface, c.config.Hostname, c.config.Install.IsIPv6Enabled()); err != nil {
-					printToPanel(c.Gui, fmt.Sprintf("Can't apply networks: %s", err), installPanel)
-					return
-				}
-			}
-
-			if needToGetVIPFromDHCP(c.config.VipMode, c.config.Vip, c.config.VipHwAddr) {
-				vip, err := host.GetVIPThroughDHCP(host.ManagementInterfaceName(c.config.ManagementInterface), "")
-				if err != nil {
-					printToPanel(c.Gui, fmt.Sprintf("fail to get vip: %s", err), installPanel)
-					return
-				}
-				c.config.Vip = vip.IPv4Addr
-				c.config.VipHwAddr = vip.HwAddr
-			}
-
-			// If no hostname was provided in the config, this function will
-			// default the hostname to either what's supplied by the DHCP sever,
-			// or a randomly generated name.
-			checkDHCPHostname(c.config, true)
-
-			if c.config.TTY == "" {
-				c.config.TTY = host.FirstConsoleTTY()
-			}
-			if c.config.ServerURL != "" {
-				formatted, err := validate.ServerURL(c.config.ServerURL)
-				if err != nil {
-					printToPanel(c.Gui, fmt.Sprintf("server url invalid: %s", err), installPanel)
-					return
-				}
-				c.config.ServerURL = formatted
-			}
-
-			if !alreadyInstalled {
-				// Have to handle preflight warnings here because we can't check
-				// the NIC speed until we've got the correct set of interfaces.
-				preflightWarnings = append(preflightWarnings, c.doNetworkSpeedCheck(c.config.ManagementInterface.Interfaces)...)
-				if len(preflightWarnings) > 0 {
-					if c.config.SkipChecks || preflightAck {
-						// User is happy to skip checks so let installation proceed,
-						// but still log the warning messages (this happens for both
-						// interactive and automatic/PXE install)
-						for _, warning := range preflightWarnings {
-							logrus.Warning(warning)
-						}
-						logrus.Info("Installation will proceed (harvester.install.skipchecks = true)")
-					} else {
-						// Checks were not explicitly skipped, fail the install
-						// (this will happen when PXE booted if checks fail and
-						// you don't set harvester.install.skipcheck=true)
-						for _, warning := range preflightWarnings {
-							logrus.Error(warning)
-							printToPanel(c.Gui, warning, installPanel)
-						}
-						return
-					}
-				}
-			}
-
-			isDefaultRouteExist, err := host.CheckDefaultRoute()
-			if err != nil {
-				logrus.Error(err)
-				printToPanel(c.Gui, "Failed to check default route.", installPanel)
-				return
-			}
-			if !installModeOnly && !isDefaultRouteExist && c.config.Install.ManagementInterface.Method == config.NetworkMethodDHCP {
-				logrus.Error(ErrMsgNoDefaultRoute)
-				printToPanel(c.Gui, ErrMsgNoDefaultRoute, installPanel)
-				return
-			}
-
-			// We need ForceGPT because cOS only supports ForceGPT (--force-gpt) flag, not ForceMBR!
-			c.config.ForceGPT = !c.config.ForceMBR
-
-			// Clear the DataDisk field if it's identical to the installation disk
-			if c.config.DataDisk == c.config.Device {
-				c.config.DataDisk = ""
-			}
-
-			if err := validate.Config(validate.ConfigValidator{ListDisks: listValidDiskPaths}, c.config, alreadyInstalled); err != nil {
-				msg := fmt.Sprintf("Invalid configuration: %s", err)
-				logrus.Error(msg)
-				printToPanel(c.Gui, msg, installPanel)
-				return
-			}
-
-			webhooks, err := engine.PrepareWebhooks(c.config.Webhooks, engine.WebhookContext(c.config))
-			if err != nil {
-				msg := fmt.Sprintf("Invalid webhook: %s", err)
-				logrus.Error(msg)
-				printToPanel(c.Gui, msg, installPanel)
-			}
-
-			if alreadyInstalled {
-				err = engine.ConfigureInstalledNode(installOutput(c.Gui), c.config, webhooks)
-			} else {
-				err = engine.Install(installOutput(c.Gui), c.config, webhooks, c.installOptions())
-			}
-			if err != nil {
-				msg := fmt.Sprintf("Install failed: %s", err)
-				logrus.Error(msg)
-				printToPanel(c.Gui, msg, installPanel)
-			}
+			// engine.Run prints its errors to the install panel.
+			_ = engine.Run(installOutput(c.Gui), c.config, engine.RunOptions{
+				InstallOptions:    c.installOptions(),
+				AlreadyInstalled:  alreadyInstalled,
+				PreflightWarnings: preflightWarnings,
+				PreflightAck:      preflightAck,
+				ListDisks:         listValidDiskPaths,
+			})
 		}()
 		return c.setContentByName(footerPanel, "")
 	}
@@ -3540,65 +3376,6 @@ func addDNSServersPanel(c *Console) error {
 	c.AddElement(dnsServersPanel, dnsServersV)
 
 	return nil
-}
-
-func configureInstallModeDHCP(c *Console) {
-	netDef := c.config.Install.ManagementInterface
-	// copy settings before application //
-	mgmtNetwork.Interfaces = netDef.Interfaces
-	if netDef.BondOptions == nil {
-		mgmtNetwork.BondOptions = map[string]string{
-			"mode":   config.BondModeActiveBackup,
-			"miimon": "100",
-		}
-	} else {
-		mgmtNetwork.BondOptions = netDef.BondOptions
-	}
-	mgmtNetwork.Method = netDef.Method
-	mgmtNetwork.VlanID = netDef.VlanID
-
-	err := host.ApplyNetworks(
-		mgmtNetwork,
-		c.config.Hostname,
-		c.config.Install.IsIPv6Enabled(),
-	)
-	if err != nil {
-		logrus.Error(err)
-		printToPanel(c.Gui, fmt.Sprintf("error applying network configuration: %s", err.Error()), installPanel)
-	}
-
-	_, err = host.GetIPThroughDHCP(host.ManagementInterfaceName(c.config.ManagementInterface))
-	if err != nil {
-		printToPanel(c.Gui, fmt.Sprintf("error getting DHCP address: %s", err.Error()), installPanel)
-	}
-
-	// if need vip via dhcp
-	if c.config.Install.VipMode == config.NetworkMethodDHCP {
-		vip, err := host.GetVIPThroughDHCP(host.ManagementInterfaceName(c.config.ManagementInterface), "")
-		if err != nil {
-			printToPanel(c.Gui, fmt.Sprintf("fail to get vip: %s", err), installPanel)
-			return
-		}
-		c.config.Vip = vip.IPv4Addr
-		c.config.VipHwAddr = vip.HwAddr
-	}
-}
-
-func checkDHCPHostname(c *config.HarvesterConfig, generate bool) {
-	if c.Hostname == "" {
-		hostname, err := os.Hostname()
-		if err != nil {
-			logrus.Errorf("error fetching hostname from underlying OS: %v", err)
-		}
-
-		if hostname != defaultHostname && hostname != "" {
-			c.Hostname = hostname
-		} else {
-			if generate {
-				c.Hostname = host.GenerateHostName()
-			}
-		}
-	}
 }
 
 func mergeCloudInit(c *config.HarvesterConfig) error {

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"os/exec"
-	"strings"
 
 	"github.com/jroimartin/gocui"
 	"github.com/sirupsen/logrus"
@@ -142,10 +141,6 @@ func createVerticalLocatorWithName(c *Console) func(elemName string, height int)
 		elem.SetLocation(x0, y0, x1, y1)
 		return nil
 	}
-}
-
-func needToGetVIPFromDHCP(mode, vip, hwAddr string) bool {
-	return strings.ToLower(mode) == config.NetworkMethodDHCP && (vip == "" || hwAddr == "")
 }
 
 type DiskOptionsCache struct {
