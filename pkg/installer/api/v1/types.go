@@ -1,0 +1,193 @@
+// Package v1 defines the types of version 1 of the installer API, served by
+// `harvester-installer serve` on a Unix socket. Requests and responses are
+// JSON; event streams use Server-Sent Events whose data is an Event.
+package v1
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// LeaseHeader carries the lease token on requests that change the session.
+const LeaseHeader = "X-Installer-Lease"
+
+// Modes of the installer.
+const (
+	ModeInstall   = "install"
+	ModeDashboard = "dashboard"
+)
+
+// System describes the installer and what it is doing.
+type System struct {
+	// Mode is ModeInstall or ModeDashboard.
+	Mode    string `json:"mode"`
+	Version string `json:"version"`
+	// AlreadyInstalled is true when Harvester is installed and only needs
+	// to be configured.
+	AlreadyInstalled bool `json:"alreadyInstalled"`
+	// InstallModeOnly is true when only the binaries are installed.
+	InstallModeOnly bool `json:"installModeOnly"`
+	// Automatic is true when the install was started from the boot config.
+	Automatic         bool     `json:"automatic"`
+	PreflightWarnings []string `json:"preflightWarnings,omitempty"`
+	// Console is the first console, for example tty1 or ttyS0.
+	Console string `json:"console"`
+}
+
+// LeaseRequest asks for the controller lease, or renews it when Token is
+// the current lease token.
+type LeaseRequest struct {
+	Holder string `json:"holder"`
+	Token  string `json:"token,omitempty"`
+}
+
+// Lease is the controller lease. Only its holder may change the session.
+type Lease struct {
+	Holder    string    `json:"holder"`
+	Token     string    `json:"token,omitempty"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+// PreflightAck accepts or rejects the preflight warnings.
+type PreflightAck struct {
+	Ack bool `json:"ack"`
+}
+
+// Disk is a disk that the installer can use.
+type Disk struct {
+	// Path is the device path, for example /dev/sda.
+	Path string `json:"path"`
+	// Text is the name and size, for example "sda 500G".
+	Text string `json:"text"`
+	// HasHarvester is true when the disk holds a Harvester installation.
+	HasHarvester bool `json:"hasHarvester"`
+}
+
+// NIC states.
+const (
+	NICStateUp        = "up"
+	NICStateDown      = "down"
+	NICStateLowerDown = "lowerDown"
+	NICStateNotFound  = "notFound"
+)
+
+// NIC is a network interface that can be used for the management network.
+type NIC struct {
+	Name   string `json:"name"`
+	HwAddr string `json:"hwAddr"`
+	State  string `json:"state"`
+}
+
+// ValidationResult is the result of validating the config.
+type ValidationResult struct {
+	Valid bool   `json:"valid"`
+	Error string `json:"error,omitempty"`
+}
+
+// Install phases.
+const (
+	InstallIdle      = "idle"
+	InstallRunning   = "running"
+	InstallSucceeded = "succeeded"
+	InstallFailed    = "failed"
+)
+
+// InstallStatus is the state of the install.
+type InstallStatus struct {
+	Phase      string     `json:"phase"`
+	Error      string     `json:"error,omitempty"`
+	StartedAt  *time.Time `json:"startedAt,omitempty"`
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+	// RebootPending is true after a successful install while the system
+	// waits to reboot; the reboot can still be cancelled.
+	RebootPending   bool `json:"rebootPending,omitempty"`
+	RebootCancelled bool `json:"rebootCancelled,omitempty"`
+}
+
+// Operation kinds.
+const (
+	OperationApplyNetwork = "apply-network"
+	OperationCheckNTP     = "check-ntp"
+	OperationVIPDHCP      = "vip-dhcp"
+)
+
+// Operation phases.
+const (
+	OperationRunning   = "running"
+	OperationSucceeded = "succeeded"
+	OperationFailed    = "failed"
+)
+
+// Operation is a long-running change to the live system, started by a
+// wizard step.
+type Operation struct {
+	ID     string          `json:"id"`
+	Kind   string          `json:"kind"`
+	Phase  string          `json:"phase"`
+	Error  string          `json:"error,omitempty"`
+	Result json.RawMessage `json:"result,omitempty"`
+}
+
+// CheckNTPRequest asks to check NTP servers.
+type CheckNTPRequest struct {
+	Servers []string `json:"servers"`
+}
+
+// VIPDHCPRequest asks for a VIP through DHCP. Interface defaults to the
+// management interface of the config.
+type VIPDHCPRequest struct {
+	Interface string `json:"interface,omitempty"`
+	HwAddr    string `json:"hwAddr,omitempty"`
+}
+
+// VIPDHCPResult is the result of a vip-dhcp operation.
+type VIPDHCPResult struct {
+	VIP    string `json:"vip"`
+	HwAddr string `json:"hwAddr"`
+}
+
+// Dashboard is what the console of an installed node shows.
+type Dashboard struct {
+	// ManagementURL is empty while the VIP is not known.
+	ManagementURL string    `json:"managementURL"`
+	Hostname      string    `json:"hostname"`
+	Address       string    `json:"address"`
+	ClusterStatus string    `json:"clusterStatus"`
+	NodeStatus    string    `json:"nodeStatus"`
+	UpdatedAt     time.Time `json:"updatedAt"`
+}
+
+// UnlockRequest asks to unlock the console shell with the admin password.
+type UnlockRequest struct {
+	Password string `json:"password"`
+}
+
+// UnlockResponse says whether the password was correct.
+type UnlockResponse struct {
+	OK bool `json:"ok"`
+}
+
+// Event types.
+const (
+	EventLog       = "log"
+	EventInstall   = "install"
+	EventOperation = "operation"
+	EventDashboard = "dashboard"
+)
+
+// Event is an entry of an event stream. ID increases by one for each event
+// of the server; a client that reconnects sends the last ID it saw in the
+// Last-Event-ID header and gets the events after it.
+type Event struct {
+	ID        int64          `json:"id"`
+	Type      string         `json:"type"`
+	Line      string         `json:"line,omitempty"`
+	Install   *InstallStatus `json:"install,omitempty"`
+	Operation *Operation     `json:"operation,omitempty"`
+	Dashboard *Dashboard     `json:"dashboard,omitempty"`
+}
+
+// Error is the body of an error response.
+type Error struct {
+	Error string `json:"error"`
+}
