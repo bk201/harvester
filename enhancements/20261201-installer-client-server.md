@@ -137,6 +137,7 @@ The installer runs on the Linux virtual console and on serial consoles, both wit
 - Use only glyphs in the default console font: single and double box drawing, `░▒▓█▄▀`, arrows, `▶` and `•` work; `╭╮╰╯`, `●`, `✓`, `✗` and `…` do not.
 - Clear the screen before exiting. The Linux console has no alternate screen, so the last frame stays visible otherwise.
 - Do not rely on F1-F5. The Linux console sends `ESC [[A` to `ESC [[E` for them, which Bubble Tea does not decode. The installer does not use them today.
+- Keep kernel messages off the console while the client runs. On serial consoles they are printed over the screen unless the console log level is lowered (`dmesg --console-off`).
 - Do not rely on the terminal size on serial consoles. A serial console reports 0x0; Bubble Tea then uses 80x24, and every screen must fit in 80x24.
 
 #### Packaging
@@ -226,6 +227,7 @@ Bugs found while analysing the current code, fixed separately:
 - The temporary macvlan used for the DHCP VIP is left behind when DHCP fails.
 - The cluster token is written to the installer log.
 - `setup-installer.sh` quotes the globs it uses to remove getty units, so they never match.
+- On a serial console, kernel messages (for example SELinux audit messages) are printed over the installer, because `setterm --msg off` only works on virtual terminals.
 
 Known gaps kept as they are for now:
 
