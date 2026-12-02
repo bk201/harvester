@@ -37,11 +37,16 @@ EOF
 }
 
 
-echo "Remove the getty service..."
-rm -rf "/etc/systemd/system/getty*"
-
-echo "Remove the serial-getty service..."
-rm -rf "/etc/systemd/system/serial-getty*"
+# Remove the installer drop-ins written on an earlier boot, so the
+# installer does not also start on a console that is no longer the first
+# one (/etc/systemd persists on installed nodes). Only the drop-ins are
+# removed: getty.target.wants holds the links that start the gettys.
+echo "Remove installer getty drop-ins..."
+for dir in /etc/systemd/system/getty@*.service.d /etc/systemd/system/serial-getty@*.service.d; do
+  [ -d "${dir}" ] || continue
+  rm -f "${dir}/override.conf"
+  rmdir --ignore-fail-on-non-empty "${dir}"
+done
 
 # reverse the ttys to start from the last one
 read -r -a tty_list < /sys/class/tty/console/active
