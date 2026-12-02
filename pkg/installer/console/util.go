@@ -7,29 +7,12 @@ import (
 
 	"github.com/jroimartin/gocui"
 	"github.com/sirupsen/logrus"
-	"gopkg.in/yaml.v3"
 
 	"github.com/harvester/harvester/pkg/installer/config"
 	"github.com/harvester/harvester/pkg/installer/engine"
 	"github.com/harvester/harvester/pkg/installer/host"
 	"github.com/harvester/harvester/pkg/installer/widgets"
 )
-
-func getServerURLFromRancherdConfig(data []byte) (string, error) {
-	rancherdConf := make(map[string]interface{})
-	err := yaml.Unmarshal(data, rancherdConf)
-	if err != nil {
-		return "", err
-	}
-
-	if server, ok := rancherdConf["server"]; ok {
-		serverURL, typeOK := server.(string)
-		if typeOK {
-			return serverURL, nil
-		}
-	}
-	return "", nil
-}
 
 func showNext(c *Console, names ...string) error {
 	for _, name := range names {

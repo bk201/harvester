@@ -1,21 +1,17 @@
 package console
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jroimartin/gocui"
 	"github.com/sirupsen/logrus"
 
 	"github.com/harvester/harvester/pkg/installer/config"
+	"github.com/harvester/harvester/pkg/installer/dashboard"
 	"github.com/harvester/harvester/pkg/installer/engine"
-	"github.com/harvester/harvester/pkg/installer/util"
 	"github.com/harvester/harvester/pkg/installer/version"
 	"github.com/harvester/harvester/pkg/installer/widgets"
 )
@@ -27,11 +23,6 @@ const (
 	colorYellow
 	colorBlue
 
-	statusReady         = "Ready"
-	statusNotReady      = "NotReady"
-	statusSettingUpNode = "Setting up node"
-	statusSettingUpHarv = "Setting up Harvester"
-
 	logo string = `
 ██╗░░██╗░█████╗░██████╗░██╗░░░██╗███████╗░██████╗████████╗███████╗██████╗░
 ██║░░██║██╔══██╗██╔══██╗██║░░░██║██╔════╝██╔════╝╚══██╔══╝██╔════╝██╔══██╗
@@ -41,25 +32,18 @@ const (
 ╚═╝░░╚═╝╚═╝░░╚═╝╚═╝░░╚═╝░░░╚═╝░░░╚══════╝╚═════╝░░░░╚═╝░░░╚══════╝╚═╝░░╚═╝`
 )
 
-type state struct {
-	installed     bool
-	firstHost     bool
-	managementURL string
-}
-
-var (
-	current state
-)
+// dashboardCollector gathers the dashboard status.
+var dashboardCollector = &dashboard.Collector{}
 
 func (c *Console) layoutDashboard(g *gocui.Gui) error {
 	once.Do(func() {
-		if err := initState(); err != nil {
+		if err := dashboardCollector.Init(); err != nil {
 			logrus.Error(err)
 		}
 		if err := g.SetKeybinding("", gocui.KeyF12, gocui.ModNone, toShell); err != nil {
 			logrus.Error(err)
 		}
-		logrus.Infof("state: %+v", current)
+		logrus.Infof("state: %+v", dashboardCollector.State())
 	})
 
 	if err := clusterPanel(g); err != nil {
@@ -208,7 +192,7 @@ func toShell(g *gocui.Gui, _ *gocui.View) error {
 			if err != nil {
 				return err
 			}
-			if validateAdminPassword(passwd) {
+			if dashboard.ValidateAdminPassword(passwd) {
 				return gocui.ErrQuit
 			}
 			if err := validatorV.Show(); err != nil {
@@ -231,44 +215,6 @@ func toShell(g *gocui.Gui, _ *gocui.View) error {
 	return adminPasswordV.Show()
 }
 
-func validateAdminPassword(passwd string) bool {
-	file, err := os.Open("/etc/shadow")
-	if err != nil {
-		return false
-	}
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.HasPrefix(line, "rancher:") {
-			return util.CompareByShadow(passwd, line)
-		}
-	}
-	return false
-}
-
-func initState() error {
-	envFile := config.RancherdConfigFile
-	if _, err := os.Stat(envFile); os.IsNotExist(err) {
-		return err
-	}
-	content, err := os.ReadFile(envFile) //nolint:gosec
-	if err != nil {
-		return err
-	}
-	serverURL, err := getServerURLFromRancherdConfig(content)
-	if err != nil {
-		return err
-	}
-
-	if serverURL != "" {
-		return os.Setenv("KUBECONFIG", "/var/lib/rancher/rke2/agent/kubelet.kubeconfig")
-	} else {
-		current.firstHost = true
-	}
-
-	return nil
-}
-
 func syncManagementURL(ctx context.Context, g *gocui.Gui) {
 	// sync url at the beginning
 	doSyncManagementURL(g)
@@ -286,10 +232,8 @@ func syncManagementURL(ctx context.Context, g *gocui.Gui) {
 
 func doSyncManagementURL(g *gocui.Gui) {
 	managementURL := "Unavailable"
-	managementIP := getVIP()
-	if managementIP != "" {
-		managementURL = fmt.Sprintf("https://%s", managementIP)
-		current.managementURL = managementURL
+	if url := dashboardCollector.ManagementURL(); url != "" {
+		managementURL = url
 	}
 
 	g.Update(func(g *gocui.Gui) error {
@@ -301,24 +245,6 @@ func doSyncManagementURL(g *gocui.Gui) {
 		_, err = fmt.Fprintf(v, "* Management URL:\n  %s", managementURL)
 		return err
 	})
-}
-
-func getVIP() string {
-	var cmd string
-	if current.firstHost {
-		cmd = `kubectl get configmap -n harvester-system vip -o jsonpath='{.data.ip}'`
-	} else {
-		cmd = `kubectl get svc -n kube-system rke2-traefik -o jsonpath='{.status.loadBalancer.ingress[*].ip}'`
-	}
-
-	out, err := exec.Command("/bin/sh", "-c", cmd).Output()
-	outStr := string(out)
-	if err != nil {
-		logrus.Errorf(err.Error(), outStr)
-		return ""
-	}
-
-	return outStr
 }
 
 func syncNodeInfo(ctx context.Context, g *gocui.Gui) {
@@ -337,7 +263,8 @@ func syncNodeInfo(ctx context.Context, g *gocui.Gui) {
 }
 
 func doSyncNodeInfo(g *gocui.Gui) {
-	nodeIP := getNodeInfo()
+	info := dashboard.GetNodeInfo()
+	nodeIP := fmt.Sprintf("* Hostname: %s\n* IP Address: %s", info.Hostname, info.Address)
 	g.Update(func(g *gocui.Gui) error {
 		v, err := g.View("nodeInfo")
 		if err != nil {
@@ -347,47 +274,6 @@ func doSyncNodeInfo(g *gocui.Gui) {
 		_, err = fmt.Fprintf(v, "%s", nodeIP)
 		return err
 	})
-}
-
-func getNodeInfo() string {
-	var (
-		cmd      string
-		address  string
-		hostname string
-		out      []byte
-		err      error
-		device   string
-	)
-
-	// find node hostname
-	cmd = `hostname | tr -d '\r\n'`
-	out, err = exec.Command("/bin/sh", "-c", cmd).Output()
-	hostname = string(out)
-	if err != nil || hostname == "" {
-		logrus.Warnf("node didn't have a hostname")
-		hostname = ""
-	}
-
-	// find the IP from default route
-	cmd = `ip -4 -json route show default | jq -e -j '.[0]["dev"]'`
-	out, err = exec.Command("/bin/sh", "-c", cmd).Output()
-	device = string(out)
-	if err != nil || device == "" {
-		logrus.Infof("default gateway is not existing. Fallback to harvester-mgmt")
-		// find the IP from harvester-mgmt
-		device = "harvester-mgmt"
-	}
-
-	// get device primary/first IPv4 address
-	cmd = fmt.Sprintf(`ip -4 -json address show dev %s | jq -e -j '.[0]["addr_info"][0]["local"]'`, device)
-	out, err = exec.Command("/bin/sh", "-c", cmd).Output()
-	address = string(out)
-	if err != nil || address == "" {
-		logrus.Warnf("Device %s didn't have IP address", device)
-		address = ""
-	}
-
-	return fmt.Sprintf("* Hostname: %s\n* IP Address: %s", hostname, address)
 }
 
 func syncHarvesterStatus(ctx context.Context, g *gocui.Gui) {
@@ -406,7 +292,7 @@ func syncHarvesterStatus(ctx context.Context, g *gocui.Gui) {
 }
 
 func doSyncHarvesterStatus(g *gocui.Gui) {
-	status := getHarvesterStatus()
+	status := statusText(dashboardCollector.HarvesterStatus())
 	g.Update(func(g *gocui.Gui) error {
 		v, err := g.View("clusterStatus")
 		if err != nil {
@@ -434,7 +320,7 @@ func syncNodeStatus(ctx context.Context, g *gocui.Gui) {
 }
 
 func doSyncNodeStatus(g *gocui.Gui) {
-	status := getNodeStatus()
+	status := statusText(dashboardCollector.NodeStatus())
 	g.Update(func(g *gocui.Gui) error {
 		v, err := g.View("nodeStatus")
 		if err != nil {
@@ -446,104 +332,15 @@ func doSyncNodeStatus(g *gocui.Gui) {
 	})
 }
 
-func k8sIsReady() bool {
-	cmd := exec.Command("/bin/sh", "-c", `kubectl get no -o jsonpath='{.items[*].metadata.name}'`)
-	cmd.Env = os.Environ()
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		logrus.Error(err, string(output))
-		return false
+// statusText colors the Ready and NotReady statuses.
+func statusText(status string) string {
+	switch status {
+	case dashboard.StatusReady:
+		return wrapColor(status, colorGreen)
+	case dashboard.StatusNotReady:
+		return wrapColor(status, colorYellow)
 	}
-	if string(output) == "" {
-		//no node is added
-		return false
-	}
-	return true
-}
-
-func chartIsInstalled() bool {
-	cmd := exec.Command("/bin/sh", "-c", `kubectl -n fleet-local get ManagedChart harvester -o jsonpath='{.status.conditions}' | jq 'map(select(.type == "Ready" and .status == "True")) | length'`)
-	cmd.Env = os.Environ()
-	output, err := cmd.Output()
-	outStr := string(output)
-	if err != nil {
-		logrus.Error(err, outStr)
-		return false
-	}
-	if len(outStr) == 0 {
-		return false
-	}
-	processed, err := strconv.Atoi(strings.Trim(outStr, "\n"))
-	if err != nil {
-		logrus.Error(err, outStr)
-		return false
-	}
-
-	return processed >= 1
-}
-
-func isAPIReady(managementURL, path string) bool {
-	if !strings.HasPrefix(current.managementURL, "https://") {
-		return false
-	}
-	command := fmt.Sprintf(`curl -fk %s%s`, managementURL, path)
-	cmd := exec.Command("/bin/sh", "-c", command)
-	cmd.Env = os.Environ()
-	_, err := cmd.CombinedOutput()
-	return err == nil
-}
-
-func nodeIsPresent() bool {
-	hostname, err := os.Hostname()
-	if err != nil {
-		logrus.Errorf("failed to get hostname: %v", err)
-		return false
-	}
-
-	kcmd := fmt.Sprintf("kubectl get no %s", hostname)
-	cmd := exec.Command("/bin/sh", "-c", kcmd)
-	cmd.Env = os.Environ()
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		logrus.Error(err, string(output))
-		return false
-	}
-
-	return true
-}
-
-func getHarvesterStatus() string {
-	if current.firstHost && !current.installed {
-		if !k8sIsReady() || !chartIsInstalled() {
-			return statusSettingUpHarv
-		}
-		current.installed = true
-	}
-
-	if !nodeIsPresent() {
-		return wrapColor(statusNotReady, colorYellow)
-	}
-
-	harvesterAPIReady := isAPIReady(current.managementURL, "/v1/harvester/cluster/local")
-	if harvesterAPIReady {
-		return wrapColor(statusReady, colorGreen)
-	}
-	return wrapColor(statusNotReady, colorYellow)
-}
-
-func getNodeStatus() string {
-	if current.firstHost && !current.installed {
-		if !k8sIsReady() || !chartIsInstalled() {
-			return statusSettingUpNode
-		}
-		current.installed = true
-	}
-
-	if !nodeIsPresent() {
-		return wrapColor(statusNotReady, colorYellow)
-	}
-
-	return wrapColor(statusReady, colorGreen)
+	return status
 }
 
 func wrapColor(s string, color int) string {

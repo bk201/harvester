@@ -4,18 +4,12 @@ import (
 	"net"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/harvester/harvester/pkg/installer/config"
 	"github.com/harvester/harvester/pkg/installer/host"
 	"github.com/harvester/harvester/pkg/installer/widgets"
 )
-
-func TestGetHStatus(t *testing.T) {
-	s := getHarvesterStatus()
-	t.Log(s)
-}
 
 func TestF(t *testing.T) {
 	ifaces, _ := net.Interfaces()
@@ -27,31 +21,6 @@ func TestF(t *testing.T) {
 				t.Log(v.IP.String())
 			}
 		}
-	}
-}
-
-func TestGetServerURLFromRancherdConfig(t *testing.T) {
-	testCases := []struct {
-		input []byte
-		url   string
-		err   error
-	}{
-		{
-			input: []byte("role: cluster-init\nkubernetesVersion: v1.21.2+rke2r1"),
-			url:   "",
-			err:   nil,
-		},
-		{
-			input: []byte("role: agent\nkubernetesVersion: v1.21.2+rke2r1\nserver: https://172.0.0.1:443"),
-			url:   "https://172.0.0.1:443",
-			err:   nil,
-		},
-	}
-
-	for _, testCase := range testCases {
-		url, err := getServerURLFromRancherdConfig(testCase.input)
-		assert.Equal(t, testCase.url, url)
-		assert.Equal(t, testCase.err, err)
 	}
 }
 
