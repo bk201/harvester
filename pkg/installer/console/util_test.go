@@ -1,15 +1,18 @@
 package console
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
 
+	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -94,6 +97,27 @@ func TestAdditionalKernelArguments(t *testing.T) {
 			assert.Equal(t, tc.want, additionalKernelArguments(c))
 		})
 	}
+}
+
+func TestSaveTempDoesNotLogSecrets(t *testing.T) {
+	var logs bytes.Buffer
+	logrus.SetOutput(&logs)
+	t.Cleanup(func() { logrus.SetOutput(os.Stderr) })
+
+	c := config.NewHarvesterConfig()
+	c.Token = "secret-token-value"
+	c.Password = "secret-password-value"
+	name, err := saveTemp(c, "hvst-test")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.Remove(name) })
+
+	assert.Contains(t, logs.String(), name)
+	assert.NotContains(t, logs.String(), c.Token)
+	assert.NotContains(t, logs.String(), c.Password)
+
+	saved, err := os.ReadFile(name)
+	require.NoError(t, err)
+	assert.Contains(t, string(saved), c.Token)
 }
 
 func TestGetSSHKeysFromURL(t *testing.T) {

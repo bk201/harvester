@@ -493,7 +493,9 @@ func saveTemp(obj interface{}, prefix string) (string, error) {
 		return "", err
 	}
 
-	logrus.Infof("Content of %s: %s", tempFile.Name(), string(bytes))
+	// The content can hold the cluster token and passwords, so only the
+	// path is logged. The file is created with mode 0600.
+	logrus.Infof("Saved %s", tempFile.Name())
 
 	return tempFile.Name(), nil
 }
