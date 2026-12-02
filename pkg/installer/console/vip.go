@@ -47,16 +47,30 @@ func createMacvlan(name, hwAddr string) (netlink.Link, error) {
 		return nil, errors.Wrapf(err, "failed to add %s", macvlanName)
 	}
 	if err = netlink.LinkSetUp(macvlan); err != nil {
+		removeMacvlan(macvlan)
 		return nil, errors.Wrapf(err, "failed to set %s up", macvlanName)
 	}
 
-	return netlink.LinkByName(macvlanName)
+	link, err := netlink.LinkByName(macvlanName)
+	if err != nil {
+		removeMacvlan(macvlan)
+		return nil, errors.Wrapf(err, "failed to fetch %s", macvlanName)
+	}
+	return link, nil
+}
+
+// removeMacvlan deletes a macvlan on an error path, where the original
+// error is returned and a failure to delete is only logged.
+func removeMacvlan(l netlink.Link) {
+	if err := deleteMacvlan(l); err != nil {
+		logrus.Warnf("failed to remove temporary macvlan %s: %v", l.Attrs().Name, err)
+	}
 }
 
 func deleteMacvlan(l netlink.Link) error {
 	// It's necessary to set macvlan down at first to notify the network stack to clear the related files automatically.
 	if err := netlink.LinkSetDown(l); err != nil {
-		return errors.Wrapf(err, "failed to set %s down", err)
+		return errors.Wrapf(err, "failed to set %s down", l.Attrs().Name)
 	}
 	if err := netlink.LinkDel(l); err != nil {
 		return errors.Wrapf(err, "failed to del %s", l.Attrs().Name)
@@ -73,6 +87,7 @@ func getVipThroughDHCP(iface, hwAddr string) (*vipAddr, error) {
 
 	ip, err := getIPThroughDHCP(l.Attrs().Name)
 	if err != nil {
+		removeMacvlan(l)
 		return nil, err
 	}
 
