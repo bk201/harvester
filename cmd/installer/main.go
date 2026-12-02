@@ -7,10 +7,11 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/urfave/cli/v3"
+
 	"github.com/harvester/harvester/pkg/installer/config"
 	"github.com/harvester/harvester/pkg/installer/console"
 	"github.com/harvester/harvester/pkg/installer/version"
-	"github.com/urfave/cli/v3"
 )
 
 func main() {
@@ -28,6 +29,7 @@ Executes the Harvester installer if no command is specified.`,
 
 		Commands: []*cli.Command{
 			serveCommand(),
+			uiCommand(),
 			ctlCommand(),
 			{
 				Name:  "generate-network-config",
