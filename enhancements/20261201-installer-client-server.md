@@ -145,8 +145,9 @@ The installer runs on the Linux virtual console and on serial consoles, both wit
 
 - No new build stage. The client is part of `harvester-installer`, built in the existing `build-installer` stage.
 - Bubble Tea, Lip Gloss, Bubbles and their dependencies are added to `go.mod` and `vendor/`. This raises `github.com/mattn/go-runewidth` (0.0.16 to 0.0.31), `github.com/rivo/uniseg` (0.4.7 to a 0.4.8 pre-release) and `github.com/dustin/go-humanize` (1.0.1 to 1.1.0), which other dependencies of the module also use.
-- A new `harvester-installer.service` unit runs the server. It is enabled from the same initramfs stage that sets up the getty today, under the same `harvester.installer.disable` check.
-- `start-installer.sh` waits for the socket, then runs `harvester-installer ui`. It starts the legacy UI instead when `harvester.installer.ui=legacy` is set or the client fails to start. Exiting to a shell after F12 works as it does today.
+- A new `harvester-installer.service` unit (in `/usr/lib/systemd/system`, so upgrades replace it) runs the server. It is not enabled: the getty drop-in that `setup-installer.sh` writes on every boot for the installer console wants it. The server therefore runs exactly when the installer console does, and `harvester.installer.disable` and the choice of console work as today, also on installed nodes, where `/etc/systemd` persists.
+- `start-installer.sh` waits for the socket, then runs `harvester-installer ui`. The client exits with 0 only after an unlock (F12 and the admin password) or after the reboot that follows an install is cancelled with Ctrl+C; only then does the script start a shell, as today. On any error it exits after a short pause and agetty starts it again; the server, and an install it runs, are not affected.
+- `harvester.installer.ui=legacy` on the kernel command line starts the legacy UI instead, and the server is then not started. There is no automatic fallback to the legacy UI when the client fails: the legacy UI would start its own automatic install next to the server's.
 - The console used for the install (passed to `harv-install` as `HARVESTER_TTY` for the installed system's kernel arguments) is detected by the server as it is today, from `/sys/class/tty/console/active`.
 
 #### Licensing
