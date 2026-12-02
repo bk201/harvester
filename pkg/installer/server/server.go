@@ -43,6 +43,8 @@ type Deps struct {
 	Console        func() string
 	Reboot         func() error
 	Now            func() time.Time
+	// Wizard are the host operations of the install wizard.
+	Wizard session.WizardDeps
 }
 
 // DefaultDeps returns the Deps that act on the live system.
@@ -55,7 +57,7 @@ func DefaultDeps() Deps {
 	})
 	return Deps{
 		ListDisks: host.ListDisks,
-		ListNICs:  listNICs,
+		ListNICs:  session.ListNICs,
 		Run:       engine.Run,
 		Validate: func(cfg *config.HarvesterConfig, listDisks func() ([]string, error), alreadyInstalled bool) error {
 			return validate.Config(validate.ConfigValidator{ListDisks: listDisks}, cfg, alreadyInstalled)
@@ -79,7 +81,8 @@ func DefaultDeps() Deps {
 		Reboot: func() error {
 			return exec.Command("systemctl", "reboot").Run()
 		},
-		Now: time.Now,
+		Now:    time.Now,
+		Wizard: session.DefaultWizardDeps(),
 	}
 }
 
@@ -101,6 +104,7 @@ type Server struct {
 	opSeq     int
 	dashboard *v1.Dashboard
 
+	wizard *session.Wizard
 	events *broker
 }
 
@@ -115,6 +119,7 @@ func New(cfg *config.HarvesterConfig, mode session.Mode, state *session.State, d
 		state:   state,
 		install: v1.InstallStatus{Phase: v1.InstallIdle},
 		ops:     map[string]*v1.Operation{},
+		wizard:  session.NewWizard(deps.Wizard),
 		events:  newBroker(maxEvents),
 	}
 }
@@ -150,6 +155,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/dashboard", s.getDashboard)
 	mux.HandleFunc("GET /v1/dashboard/events", s.getDashboardEvents)
 	mux.HandleFunc("POST /v1/console/unlock", s.postUnlock)
+	mux.HandleFunc("GET /v1/wizard", s.getWizard)
+	mux.HandleFunc("GET /v1/wizard/steps/{step}", s.getWizardStep)
+	mux.HandleFunc("POST /v1/wizard/steps/{step}", s.requireLease(s.postWizardStep))
 	return s.logRequests(s.authenticate(mux))
 }
 
@@ -269,33 +277,4 @@ func applyNetwork(network config.Network, hostname string, ipv6Enabled bool) err
 	}
 	network.Method = strings.ToLower(network.Method)
 	return host.ApplyNetworks(network, hostname, ipv6Enabled)
-}
-
-func listNICs() ([]v1.NIC, error) {
-	links, err := host.GetNICs()
-	if err != nil {
-		return nil, err
-	}
-	nics := make([]v1.NIC, 0, len(links))
-	for _, l := range links {
-		name := l.Attrs().Name
-		nics = append(nics, v1.NIC{
-			Name:   name,
-			HwAddr: l.Attrs().HardwareAddr.String(),
-			State:  nicState(host.GetNICState(name)),
-		})
-	}
-	return nics, nil
-}
-
-func nicState(state int) string {
-	switch state {
-	case host.NICStateUP:
-		return v1.NICStateUp
-	case host.NICStateDown:
-		return v1.NICStateDown
-	case host.NICStateLowerDown:
-		return v1.NICStateLowerDown
-	}
-	return v1.NICStateNotFound
 }

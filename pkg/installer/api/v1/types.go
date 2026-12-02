@@ -191,3 +191,73 @@ type Event struct {
 type Error struct {
 	Error string `json:"error"`
 }
+
+// Kinds of wizard fields.
+const (
+	FieldText        = "text"
+	FieldPassword    = "password"
+	FieldSelect      = "select"
+	FieldMultiSelect = "multiselect"
+)
+
+// WizardOption is a choice of a select or multiselect field.
+type WizardOption struct {
+	Value string `json:"value"`
+	Text  string `json:"text"`
+}
+
+// WizardField is a field of a wizard step.
+type WizardField struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Kind  string `json:"kind"`
+	// Value is the current value; a multiselect value lists the selected
+	// option values separated by commas. Password values are never sent.
+	Value   string         `json:"value,omitempty"`
+	Options []WizardOption `json:"options,omitempty"`
+	// Preview is true when changing the field can change the step, so the
+	// client asks for a preview.
+	Preview bool `json:"preview,omitempty"`
+}
+
+// WizardStep is a step of the install wizard.
+type WizardStep struct {
+	ID     string        `json:"id"`
+	Title  string        `json:"title"`
+	Note   string        `json:"note,omitempty"`
+	Fields []WizardField `json:"fields,omitempty"`
+}
+
+// Wizard is the ordered list of steps for the current choices. It changes
+// as the choices change, for example with the install mode.
+type Wizard struct {
+	Steps []WizardStep `json:"steps"`
+}
+
+// WizardSubmit is the values of a step, by field ID.
+type WizardSubmit struct {
+	Values map[string]string `json:"values"`
+	// Preview returns the step as it would be with the values, without
+	// checking or applying them.
+	Preview bool `json:"preview,omitempty"`
+}
+
+// WizardResult is the answer to a step submit.
+type WizardResult struct {
+	// Errors are field errors by field ID; the key "" is an error of the
+	// step.
+	Errors map[string]string `json:"errors,omitempty"`
+	// Operation is set when the step changes the live system in the
+	// background; the step is done when the operation succeeds.
+	Operation *Operation `json:"operation,omitempty"`
+	// Next is the step after this one, or "" after the last step.
+	Next string `json:"next,omitempty"`
+	// Step is the step itself, for a preview.
+	Step *WizardStep `json:"step,omitempty"`
+}
+
+// OperationWizardStep is the kind of the operation of a wizard step.
+const OperationWizardStep = "wizard-step"
+
+// StepInstall is the step after the confirmation: the install runs.
+const StepInstall = "install"

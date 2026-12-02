@@ -224,6 +224,24 @@ func (c *Client) Unlock(ctx context.Context, password string) (bool, error) {
 	return out.OK, err
 }
 
+// Wizard returns the steps of the install wizard for the current choices.
+func (c *Client) Wizard(ctx context.Context) (*v1.Wizard, error) {
+	var out v1.Wizard
+	return &out, c.do(ctx, http.MethodGet, "/v1/wizard", nil, &out)
+}
+
+// Step returns a wizard step with its current values.
+func (c *Client) Step(ctx context.Context, id string) (*v1.WizardStep, error) {
+	var out v1.WizardStep
+	return &out, c.do(ctx, http.MethodGet, "/v1/wizard/steps/"+id, nil, &out)
+}
+
+// SubmitStep submits the values of a wizard step, or previews them.
+func (c *Client) SubmitStep(ctx context.Context, id string, values map[string]string, preview bool) (*v1.WizardResult, error) {
+	var out v1.WizardResult
+	return &out, c.do(ctx, http.MethodPost, "/v1/wizard/steps/"+id, v1.WizardSubmit{Values: values, Preview: preview}, &out)
+}
+
 // Event streams.
 const (
 	InstallEvents   = "/v1/install/events"

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -567,4 +568,59 @@ func DataDiskSize(devPath string) error {
 	}
 
 	return nil
+}
+
+// ParseMask parses s as an IP mask, returning the result.
+// The string s must be in IPv4 dotted decimal form ("255.255.255.0").
+// Each octet must be a valid number between 0 and 255, and the bits must be
+// continuous (all 1s followed by all 0s when viewed as a 32-bit number).
+// If s is not a valid textual representation of an IP mask,
+// ParseMask returns an error describing why the parsing failed.
+// ParseMask parses a dotted IPv4 mask, for example 255.255.255.0.
+func ParseMask(mask string) (net.IPMask, error) {
+	// Split the mask string by dots
+	parts := strings.Split(mask, ".")
+
+	// Validate number of parts
+	if len(parts) != 4 {
+		return nil, &net.ParseError{Type: "mask format must be x.x.x.x, instead of", Text: mask}
+	}
+
+	result := make(net.IPMask, 4)
+
+	// Parse and validate each octet
+	for i, part := range parts {
+		// Convert string to integer
+		num, err := strconv.Atoi(part)
+		if err != nil {
+			return nil, &net.ParseError{Type: fmt.Sprintf("unknown number in position %d: %s", i+1, part), Text: mask}
+		}
+		// Validate range (0-255)
+		if num < 0 || num > 255 {
+			return nil, &net.ParseError{Type: fmt.Sprintf("number out of range in position %d: %d", i+1, num), Text: mask}
+		}
+
+		// #nosec G602
+		result[i] = byte(num)
+	}
+
+	// Validate mask format (must be continuous 1s followed by continuous 0s)
+	if !isValidMaskFormat(result) {
+		return nil, &net.ParseError{Type: "invalid subnet mask: not continuous", Text: mask}
+	}
+
+	return result, nil
+}
+
+// Helper function to validate mask format
+func isValidMaskFormat(mask net.IPMask) bool {
+	valid := false
+	outMask := net.IPv4Mask(mask[0], mask[1], mask[2], mask[3])
+	if outMask != nil {
+		ones, _ := outMask.Size()
+		cidrMask := net.CIDRMask(int(ones), 32)
+		valid = outMask.String() == cidrMask.String()
+	}
+
+	return valid
 }

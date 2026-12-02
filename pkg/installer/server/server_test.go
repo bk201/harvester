@@ -89,6 +89,18 @@ func newTestEnv(t *testing.T, mode session.Mode, state *session.State) *testEnv 
 		Console:       func() string { return "tty1" },
 		Reboot:        func() error { return nil },
 		Now:           env.clock.Now,
+		Wizard: session.WizardDeps{
+			ListDisks: func() ([]host.Disk, []host.Disk, error) {
+				return []host.Disk{{Path: "/dev/sda", Text: "sda 500G"}}, nil, nil
+			},
+			ListNICs: func() ([]v1.NIC, error) {
+				return []v1.NIC{{Name: "eth0", HwAddr: "52:54:00:00:00:01", State: v1.NICStateUp}}, nil
+			},
+			NICHwAddr:       func(string) (string, error) { return "52:54:00:00:00:01", nil },
+			SetUpNetwork:    func(config.Network, string, bool) error { return nil },
+			SuggestHostname: func(*config.HarvesterConfig) {},
+			Proxy:           func() string { return "" },
+		},
 	}
 	cfg := config.NewHarvesterConfig()
 	cfg.Token = "the-token"
@@ -425,4 +437,62 @@ func TestBrokerDropsSlowSubscribers(t *testing.T) {
 	assert.Equal(t, subscriberBuffer, n, "the stream of a slow subscriber is closed")
 	past, _ := b.subscribe(0, eventTypes(v1.EventLog))
 	assert.Len(t, past, 10, "the history is bounded")
+}
+
+func TestWizard(t *testing.T) {
+	env := newTestEnv(t, session.ModeInstall, &session.State{AlreadyInstalled: true})
+	env.run = func(_ engine.Output, _ *config.HarvesterConfig, opts engine.RunOptions) error {
+		return opts.OnInstalled(func() {})
+	}
+	token := env.lease(t, "test")
+	submit := func(step string, req v1.WizardSubmit) v1.WizardResult {
+		resp, body := env.do(t, http.MethodPost, "/v1/wizard/steps/"+step, token, req)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		var result v1.WizardResult
+		require.NoError(t, json.Unmarshal(body, &result))
+		return result
+	}
+
+	_, body := env.do(t, http.MethodGet, "/v1/wizard", "", nil)
+	var wizard v1.Wizard
+	require.NoError(t, json.Unmarshal(body, &wizard))
+	assert.Equal(t, session.StepMode, wizard.Steps[0].ID, "an installed node starts with the mode")
+
+	resp, _ := env.do(t, http.MethodPost, "/v1/wizard/steps/mode", "", v1.WizardSubmit{})
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "submitting needs the lease")
+
+	assert.Equal(t, "Choose an installation mode", submit("mode", v1.WizardSubmit{Values: map[string]string{"mode": "upgrade"}}).Errors["mode"])
+	assert.Equal(t, session.StepNetwork, submit("mode", v1.WizardSubmit{Values: map[string]string{"mode": "create"}}).Next)
+	assert.Equal(t, config.ModeCreate, env.srv.cfg.Install.Mode)
+
+	preview := submit("network", v1.WizardSubmit{Preview: true, Values: map[string]string{"method": "static"}})
+	require.NotNil(t, preview.Step)
+	assert.Contains(t, string(must(json.Marshal(preview.Step))), `"id":"address"`, "the static method shows the address")
+
+	result := submit("network", v1.WizardSubmit{Values: map[string]string{"interfaces": "eth0", "method": "dhcp", "networkType": "IPv4"}})
+	require.NotNil(t, result.Operation, "applying the network runs in the background")
+	events := env.readEvents(t, "/v1/operations/"+result.Operation.ID+"/events", "", func(e v1.Event) bool {
+		return e.Operation.Phase != v1.OperationRunning
+	})
+	op := events[len(events)-1].Operation
+	require.Equal(t, v1.OperationSucceeded, op.Phase, op.Error)
+	var done v1.WizardResult
+	require.NoError(t, json.Unmarshal(op.Result, &done))
+	assert.Equal(t, session.StepClusterNetwork, done.Next)
+	assert.Equal(t, "eth0", env.srv.cfg.ManagementInterface.Interfaces[0].Name)
+
+	resp, _ = env.do(t, http.MethodGet, "/v1/wizard/steps/serverUrl", "", nil)
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode, "a join step does not apply to create")
+
+	assert.Equal(t, v1.StepInstall, submit("confirm", v1.WizardSubmit{}).Next)
+	env.readEvents(t, "/v1/install/events", "", func(e v1.Event) bool {
+		return e.Type == v1.EventInstall && e.Install.Phase == v1.InstallSucceeded
+	})
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
 }
