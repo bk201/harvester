@@ -10,7 +10,32 @@ linters:
     - unused
     - misspell
     - prealloc
+    - depguard
   settings:
+    depguard:
+      rules:
+        # The installer client changes the system only through the
+        # installer API (see enhancements/20261201-installer-client-server.md).
+        installer-client:
+          files:
+            - "**/pkg/installer/tui/**"
+          deny:
+            - pkg: github.com/harvester/harvester/pkg/installer/host
+              desc: the installer client must use the installer API
+            - pkg: github.com/harvester/harvester/pkg/installer/engine
+              desc: the installer client must use the installer API
+            - pkg: github.com/harvester/harvester/pkg/installer/session
+              desc: the installer client must use the installer API
+            - pkg: github.com/harvester/harvester/pkg/installer/server
+              desc: the installer client must use the installer API
+            - pkg: github.com/harvester/harvester/pkg/installer/console
+              desc: the installer client must use the installer API
+            - pkg: github.com/harvester/harvester/pkg/installer/dashboard
+              desc: the installer client must use the installer API
+            - pkg: github.com/harvester/harvester/pkg/installer/validate
+              desc: the installer client must use the installer API
+            - pkg: github.com/harvester/harvester/pkg/installer/preflight
+              desc: the installer client must use the installer API
     gosec:
       # https://github.com/securego/gosec#available-rules
       excludes:
