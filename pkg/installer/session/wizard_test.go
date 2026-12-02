@@ -87,13 +87,13 @@ func TestSteps(t *testing.T) {
 			mode:  config.ModeCreate,
 			state: State{PreflightWarnings: []string{"low memory"}},
 			want: []string{StepPreflight, StepMode, StepPassword, StepDisks, StepNetwork, StepClusterNetwork, StepHostname, StepDNS,
-				StepVIP, StepToken, StepNTP, StepProxy, StepSSHKeys, StepConfigURL, StepConfirm},
+				StepVIP, StepToken, StepNTP, StepProxy, StepSSHKeys, StepSSHD, StepConfigURL, StepConfirm},
 		},
 		{
 			name: "join",
 			mode: config.ModeJoin,
 			want: []string{StepMode, StepRole, StepPassword, StepDisks, StepNetwork, StepHostname, StepDNS,
-				StepServerURL, StepToken, StepNTP, StepProxy, StepSSHKeys, StepConfigURL, StepConfirm},
+				StepServerURL, StepToken, StepNTP, StepProxy, StepSSHKeys, StepSSHD, StepConfigURL, StepConfirm},
 		},
 		{
 			name:  "install binaries only",
@@ -106,7 +106,7 @@ func TestSteps(t *testing.T) {
 			mode:  config.ModeCreate,
 			state: State{AlreadyInstalled: true, PreflightWarnings: []string{"low memory"}},
 			want: []string{StepMode, StepNetwork, StepClusterNetwork, StepHostname, StepDNS,
-				StepVIP, StepToken, StepNTP, StepProxy, StepSSHKeys, StepConfigURL, StepConfirm},
+				StepVIP, StepToken, StepNTP, StepProxy, StepSSHKeys, StepSSHD, StepConfigURL, StepConfirm},
 		},
 	}
 	for _, tc := range testCases {
@@ -276,13 +276,45 @@ func TestSSHKeys(t *testing.T) {
 	cfg.Install.Mode = config.ModeCreate
 	st := &State{}
 
-	require.Nil(t, submit(t, w, cfg, st, StepSSHKeys, map[string]string{"sshKeyUrl": "https://example.com/keys", "sshPasswordAuth": "false"}))
+	require.Nil(t, submit(t, w, cfg, st, StepSSHKeys, map[string]string{"sshKeyUrl": "https://example.com/keys"}))
 	assert.Equal(t, []string{"ssh-ed25519 AAAA test"}, cfg.SSHAuthorizedKeys)
+
+	require.Nil(t, submit(t, w, cfg, st, StepSSHKeys, map[string]string{"sshKeyUrl": ""}))
+	assert.Empty(t, cfg.SSHAuthorizedKeys)
+}
+
+func TestSSHD(t *testing.T) {
+	w := NewWizard((&fakeHost{}).deps())
+	cfg := config.NewHarvesterConfig()
+	cfg.Install.Mode = config.ModeCreate
+	st := &State{}
+
+	step, err := w.Step(cfg, st, StepSSHD)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"sftp"}, fieldIDs(step), "password login can only be disabled with SSH keys")
+	assert.Equal(t, "false", step.Fields[0].Value, "SFTP is off by default")
+
+	require.Nil(t, submit(t, w, cfg, st, StepSSHD, map[string]string{"sftp": "true", "passwordAuth": "false"}))
+	assert.True(t, cfg.OS.SSHD.SFTP)
+	assert.False(t, cfg.OS.SSHD.DisablePasswordAuth, "password login stays on without keys")
+
+	require.Nil(t, submit(t, w, cfg, st, StepSSHKeys, map[string]string{"sshKeyUrl": "https://example.com/keys"}))
+	step, err = w.Step(cfg, st, StepSSHD)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"sftp", "passwordAuth"}, fieldIDs(step))
+	assert.Equal(t, "true", step.Fields[0].Value, "the step shows what was submitted before")
+
+	require.Nil(t, submit(t, w, cfg, st, StepSSHD, map[string]string{"sftp": "true", "passwordAuth": "false"}))
 	assert.True(t, cfg.OS.SSHD.DisablePasswordAuth)
 
-	require.Nil(t, submit(t, w, cfg, st, StepSSHKeys, map[string]string{"sshKeyUrl": "", "sshPasswordAuth": "false"}))
-	assert.Empty(t, cfg.SSHAuthorizedKeys)
-	assert.False(t, cfg.OS.SSHD.DisablePasswordAuth, "password authentication stays on without keys")
+	confirm, err := w.Step(cfg, st, StepConfirm)
+	require.NoError(t, err)
+	assert.Contains(t, confirm.Note, "SFTP: enabled")
+	assert.Contains(t, confirm.Note, "disable SSH password auth: yes")
+
+	require.Nil(t, submit(t, w, cfg, st, StepSSHKeys, map[string]string{"sshKeyUrl": ""}))
+	assert.False(t, cfg.OS.SSHD.DisablePasswordAuth, "removing the keys turns password login back on")
+	assert.True(t, cfg.OS.SSHD.SFTP)
 }
 
 func TestUnknownStep(t *testing.T) {

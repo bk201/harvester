@@ -39,6 +39,7 @@ const (
 	StepNTP            = "ntp"
 	StepProxy          = "proxy"
 	StepSSHKeys        = "sshKeys"
+	StepSSHD           = "sshd"
 	StepConfigURL      = "configUrl"
 	StepConfirm        = "confirm"
 )
@@ -235,7 +236,7 @@ func (w *Wizard) Steps(cfg *config.HarvesterConfig, st *State) []string {
 	} else {
 		steps = append(steps, StepVIP)
 	}
-	return append(steps, StepToken, StepNTP, StepProxy, StepSSHKeys, StepConfigURL, StepConfirm)
+	return append(steps, StepToken, StepNTP, StepProxy, StepSSHKeys, StepSSHD, StepConfigURL, StepConfirm)
 }
 
 // Next returns the step after the given one, or "" after the last.
@@ -316,13 +317,10 @@ func (w *Wizard) Step(cfg *config.HarvesterConfig, st *State, id string) (*v1.Wi
 		return &v1.WizardStep{ID: id, Title: "Optional: configure proxy", Note: `Note: In the form of "http://[[user][:pass]@]host[:port]/".`,
 			Fields: []v1.WizardField{{ID: "proxy", Label: "Proxy address", Kind: v1.FieldText, Value: w.deps.Proxy()}}}, nil
 	case StepSSHKeys:
-		passwordAuth := strconv.FormatBool(!cfg.OS.SSHD.DisablePasswordAuth)
 		return &v1.WizardStep{ID: id, Title: "Optional: import SSH keys", Note: "For example: https://github.com/<username>.keys",
-			Fields: []v1.WizardField{
-				{ID: "sshKeyUrl", Label: "HTTP URL", Kind: v1.FieldText, Value: w.sshKeyURL},
-				{ID: "sshPasswordAuth", Label: "SSH password authentication (with keys)", Kind: v1.FieldSelect, Value: passwordAuth,
-					Options: []v1.WizardOption{{Value: "true", Text: "Enabled"}, {Value: "false", Text: "Disabled"}}},
-			}}, nil
+			Fields: []v1.WizardField{{ID: "sshKeyUrl", Label: "HTTP URL", Kind: v1.FieldText, Value: w.sshKeyURL}}}, nil
+	case StepSSHD:
+		return sshdStep(cfg), nil
 	case StepConfigURL:
 		return &v1.WizardStep{ID: id, Title: "Optional: remote Harvester config", Note: "Note: The config is fetched and merged before the install.",
 			Fields: []v1.WizardField{{ID: "configUrl", Label: "HTTP URL", Kind: v1.FieldText, Value: cfg.Install.ConfigURL}}}, nil
@@ -396,6 +394,8 @@ func (w *Wizard) Submit(cfg *config.HarvesterConfig, st *State, id string, value
 		}}, nil
 	case StepSSHKeys:
 		return w.submitSSHKeys(cfg, values)
+	case StepSSHD:
+		return submitSSHD(values), nil
 	case StepConfigURL:
 		url := strings.TrimSpace(values["configUrl"])
 		return commitOnly(func(cfg *config.HarvesterConfig, _ *State) { cfg.Install.ConfigURL = url }), nil
@@ -1071,12 +1071,13 @@ func (w *Wizard) submitNTP(values map[string]string) (*Submission, error) {
 
 func (w *Wizard) submitSSHKeys(cfg *config.HarvesterConfig, values map[string]string) (*Submission, error) {
 	url := strings.TrimSpace(values["sshKeyUrl"])
-	passwordAuth := values["sshPasswordAuth"] != "false"
 	commit := func(keys []string) Commit {
 		return func(cfg *config.HarvesterConfig, _ *State) {
 			cfg.SSHAuthorizedKeys = keys
 			// Password authentication can only be disabled with keys.
-			cfg.OS.SSHD.DisablePasswordAuth = len(keys) > 0 && !passwordAuth
+			if len(keys) == 0 {
+				cfg.OS.SSHD.DisablePasswordAuth = false
+			}
 		}
 	}
 	if url == "" {
@@ -1098,6 +1099,34 @@ func (w *Wizard) submitSSHKeys(cfg *config.HarvesterConfig, values map[string]st
 	}}, nil
 }
 
+// enabledOptions are the choices of an on/off select field.
+var enabledOptions = []v1.WizardOption{{Value: "true", Text: "Enabled"}, {Value: "false", Text: "Disabled"}}
+
+// sshdStep configures the SSH server of the installed node (os.sshd).
+// Password authentication can only be turned off when SSH keys were
+// imported in the step before; otherwise nobody could log in over SSH.
+func sshdStep(cfg *config.HarvesterConfig) *v1.WizardStep {
+	fields := []v1.WizardField{
+		{ID: "sftp", Label: "SFTP", Kind: v1.FieldSelect, Value: strconv.FormatBool(cfg.OS.SSHD.SFTP), Options: enabledOptions},
+	}
+	note := "Note: SFTP lets SSH clients copy files to and from the node."
+	if len(cfg.SSHAuthorizedKeys) > 0 {
+		fields = append(fields, v1.WizardField{ID: "passwordAuth", Label: "Password login", Kind: v1.FieldSelect,
+			Value: strconv.FormatBool(!cfg.OS.SSHD.DisablePasswordAuth), Options: enabledOptions})
+		note += " Disable password login to allow only the imported SSH keys."
+	}
+	return &v1.WizardStep{ID: StepSSHD, Title: "Optional: configure the SSH server", Note: note, Fields: fields}
+}
+
+func submitSSHD(values map[string]string) *Submission {
+	sftp := values["sftp"] == "true"
+	passwordAuth := values["passwordAuth"] != "false"
+	return commitOnly(func(cfg *config.HarvesterConfig, _ *State) {
+		cfg.OS.SSHD.SFTP = sftp
+		cfg.OS.SSHD.DisablePasswordAuth = len(cfg.SSHAuthorizedKeys) > 0 && !passwordAuth
+	})
+}
+
 func confirmStep(cfg *config.HarvesterConfig, st *State) (*v1.WizardStep, error) {
 	installBytes, err := config.PrintInstall(*cfg)
 	if err != nil {
@@ -1116,6 +1145,9 @@ func confirmStep(cfg *config.HarvesterConfig, st *State) (*v1.WizardStep, error)
 	}
 	if proxy := os.Getenv("HTTP_PROXY"); proxy != "" {
 		options += fmt.Sprintf("proxy address: %v\n", proxy)
+	}
+	if cfg.OS.SSHD.SFTP {
+		options += "SFTP: enabled\n"
 	}
 	if cfg.OS.SSHD.DisablePasswordAuth {
 		options += "disable SSH password auth: yes\n"
