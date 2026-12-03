@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/sirupsen/logrus"
 
@@ -11,6 +12,9 @@ import (
 	"github.com/harvester/harvester/pkg/installer/config"
 	"github.com/harvester/harvester/pkg/installer/engine"
 )
+
+// rebootDelay is how long cos-installer-shutdown waits before rebooting.
+const rebootDelay = 5 * time.Second
 
 // ErrInstallStarted is returned when an install was already started.
 var ErrInstallStarted = errors.New("the install was already started")
@@ -35,11 +39,20 @@ func (s *Server) StartInstall(automatic bool) error {
 
 	now := s.deps.Now()
 	s.automatic = automatic
-	s.install = v1.InstallStatus{Phase: v1.InstallRunning, StartedAt: &now}
+	progress := &engine.Progress{}
+	s.install = v1.InstallStatus{Phase: v1.InstallRunning, StartedAt: &now,
+		Stages: engine.InstallStages, Stage: progress.Stage()}
 	s.publishInstallLocked()
 
 	out := engine.OutputFunc(func(line string) {
 		s.events.publish(v1.Event{Type: v1.EventLog, Line: line})
+		if progress.Observe(line) {
+			s.mu.Lock()
+			s.install.Stage = progress.Stage()
+			s.install.Progress = progress.Percent()
+			s.publishInstallLocked()
+			s.mu.Unlock()
+		}
 	})
 	go func() {
 		s.finishInstall(s.deps.Run(out, cfg, opts))
@@ -54,6 +67,10 @@ func (s *Server) onInstalled(cancelReboot func()) error {
 	defer s.mu.Unlock()
 	s.cancel = cancelReboot
 	s.install.RebootPending = true
+	// cos-installer-shutdown reboots after 5 seconds.
+	rebootAt := s.deps.Now().Add(rebootDelay)
+	s.install.RebootAt = &rebootAt
+	s.install.Progress = 100
 	s.publishInstallLocked()
 	return nil
 }
@@ -64,9 +81,11 @@ func (s *Server) finishInstall(err error) {
 	now := s.deps.Now()
 	s.install.FinishedAt = &now
 	s.install.RebootPending = false
+	s.install.RebootAt = nil
 	switch {
 	case err == nil:
 		s.install.Phase = v1.InstallSucceeded
+		s.install.Progress = 100
 	case s.install.RebootCancelled:
 		// Cancelling the reboot stops the shutdown command, after a
 		// successful install.

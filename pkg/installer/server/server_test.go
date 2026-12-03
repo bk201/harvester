@@ -440,6 +440,42 @@ func TestBrokerDropsSlowSubscribers(t *testing.T) {
 	assert.Len(t, past, 10, "the history is bounded")
 }
 
+func TestInstallStages(t *testing.T) {
+	env := newTestEnv(t, session.ModeInstall, &session.State{})
+	env.run = func(out engine.Output, _ *config.HarvesterConfig, opts engine.RunOptions) error {
+		out.Println("INFO[0000] Starting elemental")
+		out.Println("Detecting drives..")
+		out.Println("Loading images. This may take a few minutes...")
+		out.Println("Importing image archive 1/2: a.tar.zst...")
+		out.Println("Imported a.tar.zst in 1 seconds.")
+		return opts.OnInstalled(func() {})
+	}
+	token := env.lease(t, "test")
+	resp, body := env.do(t, http.MethodPost, "/v1/install", token, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+
+	events := env.readEvents(t, "/v1/install/events", "", func(e v1.Event) bool {
+		return e.Type == v1.EventInstall && e.Install.Phase == v1.InstallSucceeded
+	})
+	var stages []string
+	var progress []int
+	var rebootAt *time.Time
+	for _, e := range events {
+		if e.Type == v1.EventInstall && e.Install.Phase == v1.InstallRunning {
+			stages = append(stages, e.Install.Stage)
+			progress = append(progress, e.Install.Progress)
+			if e.Install.RebootPending {
+				rebootAt = e.Install.RebootAt
+			}
+		}
+	}
+	assert.Equal(t, engine.InstallStages, events[0].Install.Stages)
+	assert.Contains(t, stages, "Loading images")
+	assert.Contains(t, progress, 70, "importing half of the archives is half of the loading stage")
+	assert.Equal(t, 100, events[len(events)-1].Install.Progress)
+	require.NotNil(t, rebootAt, "a pending reboot has a time")
+}
+
 func TestWizard(t *testing.T) {
 	env := newTestEnv(t, session.ModeInstall, &session.State{AlreadyInstalled: true})
 	env.run = func(_ engine.Output, _ *config.HarvesterConfig, opts engine.RunOptions) error {

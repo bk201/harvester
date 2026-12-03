@@ -102,6 +102,14 @@ type InstallStatus struct {
 	// waits to reboot; the reboot can still be cancelled.
 	RebootPending   bool `json:"rebootPending,omitempty"`
 	RebootCancelled bool `json:"rebootCancelled,omitempty"`
+	// RebootAt is when the pending reboot happens.
+	RebootAt *time.Time `json:"rebootAt,omitempty"`
+	// Stages are the stages of the install, in order, and Stage the
+	// current one.
+	Stages []string `json:"stages,omitempty"`
+	Stage  string   `json:"stage,omitempty"`
+	// Progress is the overall progress in percent.
+	Progress int `json:"progress"`
 }
 
 // Operation kinds.
