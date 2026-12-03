@@ -14,18 +14,41 @@ import (
 	v1 "github.com/harvester/harvester/pkg/installer/api/v1"
 )
 
+// logView is how much of the install output the install screen shows;
+// the l key goes from one to the next.
+type logView int
+
+const (
+	// logHidden shows only the stages and the progress.
+	logHidden logView = iota
+	// logSplit shows the latest output below the progress.
+	logSplit
+	// logFull shows the whole output.
+	logFull
+	logViews
+)
+
 // installView shows the stages and progress of the install with the last
 // lines of its output, or the whole output.
 func (m Model) installView(l layout) (string, string, []key.Binding) {
 	width, height := l.contentWidth, l.contentHeight
 	install := m.install
-	keys := []key.Binding{keyBinding("l", "show the log")}
+	var next string
+	switch m.logView {
+	case logHidden:
+		next = "show the output"
+	case logSplit:
+		next = "show the full log"
+	default:
+		next = "hide the log"
+	}
+	keys := []key.Binding{keyBinding("l", next)}
 	if install.RebootPending {
 		keys = append([]key.Binding{keyBinding("ctrl+c", "cancel the reboot and open a shell")}, keys...)
 	}
 
-	if m.showLog {
-		logKeys := []key.Binding{keyBinding("↑/↓", "scroll"), keyBinding("l", "back")}
+	if m.logView == logFull {
+		logKeys := []key.Binding{keyBinding("↑/↓", "scroll"), keyBinding("l", "hide the log")}
 		if install.RebootPending {
 			logKeys = append([]key.Binding{keyBinding("ctrl+c", "cancel the reboot")}, logKeys...)
 		}
@@ -67,9 +90,9 @@ func (m Model) installView(l layout) (string, string, []key.Binding) {
 		lines = append(lines, m.spin.View()+" Installing...")
 	}
 
-	// The last lines of the output fill the rest.
+	// The latest output fills the rest of the split view.
 	room := height - len(lines) - 2
-	if room > 0 && len(m.logs) > 0 {
+	if m.logView == logSplit && room > 0 && len(m.logs) > 0 {
 		lines = append(lines, "", sectionLine("Output", width))
 		for _, line := range m.logs[max(0, len(m.logs)-room+1):] {
 			plain := colorCodes.ReplaceAllString(line, "")

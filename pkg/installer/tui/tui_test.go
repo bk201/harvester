@@ -267,18 +267,25 @@ func TestInstallScreen(t *testing.T) {
 	view := ansiCodes.ReplaceAllString(m.View().Content, "")
 	assert.Contains(t, view, "Loading images")
 	assert.Contains(t, view, "50%")
-	assert.Contains(t, view, "Importing image archive 1/2", "the last lines of the output show")
+	assert.NotContains(t, view, "Importing image archive 1/2", "the output is hidden at first")
+	assert.Contains(t, view, "l show the output")
 	assertConsoleGlyphs(t, m.View().Content)
 
 	for i := 0; i < 50; i++ {
 		m = update(t, m, eventMsg{event: v1.Event{Type: v1.EventLog, Line: fmt.Sprintf("line %d", i)}})
 	}
 	m = update(t, m, press("l"))
+	split := ansiCodes.ReplaceAllString(m.View().Content, "")
+	assert.Contains(t, split, "Loading images", "the split view keeps the progress")
+	assert.Contains(t, split, "line 49", "the split view shows the latest output")
+	assert.NotContains(t, split, "line 33")
+	m = update(t, m, press("l"))
 	logView := ansiCodes.ReplaceAllString(m.View().Content, "")
 	assert.Contains(t, logView, "Install log")
 	assert.Contains(t, logView, "line 49")
 	assert.Contains(t, logView, "line 33", "the log fills the screen")
 	m = update(t, m, press("l"))
+	assert.NotContains(t, ansiCodes.ReplaceAllString(m.View().Content, ""), "line 49", "a third press hides the log")
 
 	rebootAt := time.Now().Add(5 * time.Second)
 	m = update(t, m, eventMsg{event: v1.Event{Type: v1.EventInstall, Install: &v1.InstallStatus{Phase: v1.InstallRunning,

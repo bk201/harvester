@@ -111,8 +111,8 @@ type Model struct {
 	password  textinput.Model
 	unlockErr string
 
-	// showLog shows the whole install log instead of the stages.
-	showLog bool
+	// logView is how much of the install output the install screen shows.
+	logView logView
 
 	// Shell is true when the user unlocked the console to get a shell.
 	Shell bool
@@ -472,7 +472,7 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				}
 			}
 		case "l":
-			m.showLog = !m.showLog
+			m.logView = (m.logView + 1) % logViews
 			return m, nil
 		case "up", "down", "pgup", "pgdown", "home", "end":
 			var cmd tea.Cmd
