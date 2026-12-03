@@ -317,6 +317,31 @@ func TestSSHD(t *testing.T) {
 	assert.True(t, cfg.OS.SSHD.SFTP)
 }
 
+// TestEveryStepIsRegistered checks that NewWizard registers each step that
+// Steps can return, and only those.
+func TestEveryStepIsRegistered(t *testing.T) {
+	f := &fakeHost{installed: []host.Disk{{Path: "/dev/vdc", Text: "vdc 500G"}}}
+	w := NewWizard(f.deps())
+	reachable := map[string]bool{}
+	for _, mode := range []string{config.ModeCreate, config.ModeJoin, config.ModeInstall} {
+		for _, st := range []State{
+			{PreflightWarnings: []string{"low memory"}},
+			{AlreadyInstalled: true},
+			{InstallModeOnly: true},
+		} {
+			cfg := config.NewHarvesterConfig()
+			cfg.Install.Mode = mode
+			for _, id := range w.Steps(cfg, &st) {
+				reachable[id] = true
+				assert.Contains(t, w.steps, id, "step %s is not registered in NewWizard", id)
+			}
+		}
+	}
+	for id := range w.steps {
+		assert.True(t, reachable[id], "step %s is registered but Steps never returns it", id)
+	}
+}
+
 func TestUnknownStep(t *testing.T) {
 	w := NewWizard((&fakeHost{}).deps())
 	cfg := config.NewHarvesterConfig()
