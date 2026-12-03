@@ -107,7 +107,7 @@ The current `pkg/installer/console` package is split into:
 - `pkg/installer/host`: host operations (network apply, NIC listing, DHCP and VIP, disk enumeration, NTP, DNS, SSH key and remote config fetch, live password change, console detection). Commands run through an injectable runner so they can be faked in tests.
 - `pkg/installer/validate`: the existing `ConfigValidator` plus the per-field checks that are currently inline in panels, returning errors keyed by field.
 - `pkg/installer/engine`: the install sequence now in `installPanel.PreShow`, plus `doInstall`, `configureInstalledNode` and webhooks. Output goes to an `EventSink` (log line, phase change, result) instead of a gocui panel.
-- `pkg/installer/session`: mode detection (dashboard, configure installed node, install, automatic), the draft config, and the wizard rules that decide which steps apply.
+- `pkg/installer/session`: mode detection (dashboard, configure installed node, install, automatic), the draft config, and the wizard rules that decide which steps apply. Each wizard step is a type in its own `step_*.go` file that describes its fields, checks and applies its values, and keeps the state it needs between submits; `Wizard.Steps()` in `wizard.go` decides the order and which steps apply, from the draft config and the session state.
 - `pkg/installer/dashboard`: management URL, cluster and node status as structured values.
 - `pkg/installer/server` and `pkg/installer/api/v1`: the HTTP server, operation registry, event broadcaster and API types. Only the Go standard library is used for the server.
 - `pkg/installer/apiclient`: a typed client for the API over the Unix socket, including the SSE reader. Used by the UI and by `harvester-installer ctl`.
@@ -219,6 +219,13 @@ Open questions:
 
 - Whether the dependency updates that Bubble Tea brings into the module (`go-runewidth`, `uniseg`, `go-humanize`) are acceptable, or should wait for Renovate.
 - Whether the client should stay a subcommand of `harvester-installer` or become its own binary.
+
+Possible improvements, not planned for now:
+
+- Make the wizard flow easier to see in the code. `Wizard.Steps()` computes the step list from the draft config and the session state with nested conditions and an early return for "install binaries only", so the full flow for each mode only appears after tracing the code. Options:
+  - A table of every step in order, each with its implementation and a named condition for when it applies (for example `joining`, `creating`, `freshNode` for "not installed yet", `configuresNode` for "not install binaries only"). `Steps()` keeps the rows whose condition holds. The table would also replace the map of steps in `NewWizard`. The flow reads top to bottom at the cost of repeating `configuresNode` on most rows. This is the preferred option.
+  - One explicit step list per flow (create, join, install binaries only). The most literal, but the optional steps (preflight, wipe disks) and the already-installed variants still need conditions, and a new common step must be added to every list.
+  - A test that computes the flow for each mode and state and writes a Mermaid diagram into the documentation, failing when the file is out of date. It explains the code rather than simplifying it, and can be combined with either option above.
 
 Bugs found while analysing the current code, fixed separately:
 
