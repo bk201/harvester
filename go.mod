@@ -2,6 +2,9 @@ module github.com/harvester/harvester
 
 go 1.26.4
 
+// The dependencies of the web client are not Go code.
+ignore ./installer-web/node_modules
+
 replace (
 	github.com/cilium/ebpf => github.com/cilium/ebpf v0.7.0
 	github.com/containerd/containerd => github.com/containerd/containerd v1.7.35

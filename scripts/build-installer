@@ -68,4 +68,11 @@ go run ./cmd/addon-generator -generateTemplates -addonsPath ${ADDONS_PATH} -path
 # sprint releases: pin the nvidia-driver-toolkit tag embedded in the installer
 freeze_sprint_image_tags ${TOP_DIR}/pkg/installer/config/templates
 
-CGO_ENABLED=0 go build -gcflags "${OTHER_COMPILERFLAGS}" -ldflags "$LINKFLAGS $OTHER_LINKFLAGS" -o bin/harvester-installer ./cmd/installer
+# Build the web client in when it was built (npm run build in installer-web).
+TAGS=""
+if [ -f installer-web/dist/index.html ]; then
+    TAGS="webui"
+fi
+echo "Installer build tags: ${TAGS:-none}"
+
+CGO_ENABLED=0 go build -tags "${TAGS}" -gcflags "${OTHER_COMPILERFLAGS}" -ldflags "$LINKFLAGS $OTHER_LINKFLAGS" -o bin/harvester-installer ./cmd/installer

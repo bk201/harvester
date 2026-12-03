@@ -207,6 +207,15 @@ FROM scratch AS generate-output
 COPY --from=generate /go/src/github.com/harvester/harvester/pkg/apis /pkg/apis
 COPY --from=generate /go/src/github.com/harvester/harvester/pkg/generated /pkg/generated
 
+# ---- build-installer-web ----
+# The web client of the installer, embedded in harvester-installer.
+FROM registry.suse.com/bci/nodejs:22 AS build-installer-web
+WORKDIR /web
+COPY installer-web/package.json installer-web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+COPY installer-web/ ./
+RUN npm run build && npm test
+
 # ---- build-installer ----
 FROM base AS build-installer
 ARG MK_REPO_ID
@@ -216,6 +225,7 @@ ARG RANCHER_PRIME_REGISTRY
 ENV RANCHER_PRIME_REGISTRY=${RANCHER_PRIME_REGISTRY}
 
 COPY --from=generate-addons /go/src/github.com/harvester/harvester/addons/version_info addons/version_info
+COPY --from=build-installer-web /web/dist installer-web/dist
 
 RUN --mount=type=cache,target=/go/pkg/mod,id=harvester-go-mod-${MK_REPO_ID} \
     --mount=type=cache,target=/go/src/github.com/harvester/harvester/.cache/go-build,id=harvester-go-build-${MK_REPO_ID} \

@@ -8,3 +8,5 @@
 /Makefile
 .git/
 .github/
+installer-web/node_modules/
+installer-web/dist/

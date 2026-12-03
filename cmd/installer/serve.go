@@ -9,6 +9,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/urfave/cli/v3"
 
+	installerweb "github.com/harvester/harvester/installer-web"
 	"github.com/harvester/harvester/pkg/installer/config"
 	"github.com/harvester/harvester/pkg/installer/engine"
 	"github.com/harvester/harvester/pkg/installer/server"
@@ -67,6 +68,7 @@ func serve(ctx context.Context, socket, logFile string, webPort int) error {
 
 	deps := server.DefaultDeps()
 	deps.WebPort = webPort
+	deps.WebAssets = installerweb.Files()
 	srv := server.New(cfg, mode, state, deps)
 	l, err := server.ListenUnix(socket)
 	if err != nil {
