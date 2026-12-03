@@ -30,6 +30,10 @@ type API interface {
 	Dashboard(ctx context.Context) (*v1.Dashboard, error)
 	Unlock(ctx context.Context, password string) (bool, error)
 	Watch(ctx context.Context, path string, after int64, fn func(v1.Event) bool) error
+	TakeLease(ctx context.Context, holder string) (*v1.Lease, error)
+	Remote(ctx context.Context) (*v1.Remote, error)
+	EnableRemote(ctx context.Context) (*v1.Remote, error)
+	DisableRemote(ctx context.Context) error
 }
 
 const (
@@ -47,6 +51,7 @@ const (
 	screenInstall
 	screenDashboard
 	screenUnlock
+	screenWeb
 )
 
 // Messages from commands.
@@ -111,6 +116,15 @@ type Model struct {
 	dashboard *v1.Dashboard
 	password  textinput.Model
 	unlockErr string
+
+	// web is the state of the web installer on its screen, webErr why it
+	// could not start, and webReturn the screen F9 was pressed on.
+	web       *v1.Remote
+	webErr    string
+	webReturn screen
+	// controlled is who has control when another client, such as a
+	// browser, holds the lease.
+	controlled string
 
 	// confirm shows the dialog that confirms the install, and
 	// confirmInstall is true when its Install button is chosen.
@@ -248,10 +262,74 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onSystem(msg)
 	case leaseMsg:
 		m.readOnly = ""
+		next := tea.Tick(leaseInterval, func(time.Time) tea.Msg { return leaseTick{} })
+		if holder := controller(msg.err); holder != "" {
+			watching := m.controlled != ""
+			m.controlled = holder
+			if !watching {
+				return m, tea.Batch(next, m.watchControlled())
+			}
+			return m, next
+		}
 		if msg.err != nil {
 			m.readOnly = fmt.Sprintf("Read only: %v", msg.err)
 		}
-		return m, tea.Tick(leaseInterval, func(time.Time) tea.Msg { return leaseTick{} })
+		if m.controlled != "" && msg.err == nil {
+			// The other client left: the console has control again.
+			m.controlled = ""
+			if m.screen == screenWizard {
+				return m, tea.Batch(next, m.fetchWizard(""))
+			}
+		}
+		return m, next
+	case controlMsg:
+		if msg.err != nil {
+			m.err = msg.err.Error()
+			return m, nil
+		}
+		m.controlled, m.err = "", ""
+		if m.screen == screenWizard {
+			return m, m.fetchWizard("")
+		}
+		return m, nil
+	case controlTick:
+		if m.controlled == "" || m.screen == screenInstall {
+			return m, nil
+		}
+		return m, tea.Batch(m.readInstall(), m.watchControlled())
+	case installMsg:
+		if msg.install.Phase != v1.InstallIdle && m.screen != screenInstall {
+			m.install = *msg.install
+			m.screen = screenInstall
+			m.resizeLog()
+			return m, m.watch(apiclient.InstallEvents)
+		}
+		return m, nil
+	case webMsg:
+		m.webErr = ""
+		if msg.err != nil {
+			var apiErr *apiclient.APIError
+			m.webErr = msg.err.Error()
+			if errors.As(msg.err, &apiErr) {
+				m.webErr = apiErr.Message
+			}
+			return m, nil
+		}
+		m.web = msg.remote
+		if m.screen == screenWeb && m.web.Enabled {
+			return m, m.readWeb()
+		}
+		return m, nil
+	case webTick:
+		if m.screen != screenWeb {
+			return m, nil
+		}
+		return m, func() tea.Msg {
+			ctx, cancel := m.request()
+			defer cancel()
+			r, err := m.api.Remote(ctx)
+			return webMsg{remote: r, err: err}
+		}
 	case leaseTick:
 		return m, m.acquireLease()
 	case wizardMsg:
@@ -444,8 +522,21 @@ func (m *Model) onEvent(e v1.Event) {
 
 func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
+	if key == "f9" && (m.screen == screenWizard || m.screen == screenInstall) && !m.confirm {
+		m.webReturn, m.screen = m.screen, screenWeb
+		m.web, m.webErr = nil, ""
+		return m, m.enableWeb()
+	}
 	switch m.screen {
+	case screenWeb:
+		return m.onWebKey(key)
 	case screenWizard:
+		if m.controlled != "" {
+			if key == "t" {
+				return m, m.takeControl()
+			}
+			return m, nil
+		}
 		if m.busy != "" || m.form == nil {
 			return m, nil
 		}
@@ -531,6 +622,14 @@ func (m Model) View() tea.View {
 		content = m.dashboardView()
 	case screenInstall:
 		title, body, keys := m.installView(l)
+		// The web installer can follow a running install; after it, the
+		// key bar keeps room for cancelling the reboot.
+		if m.install.Phase == v1.InstallRunning && !m.install.RebootPending {
+			keys = append([]key.Binding{keyBinding("f9", "web installer")}, keys...)
+		}
+		content = l.screen(m.titleBar(l), pages, title, "", body, keys)
+	case screenWeb:
+		title, body, keys := m.webView(l)
 		content = l.screen(m.titleBar(l), pages, title, "", body, keys)
 	case screenWizard:
 		step := m.wizard.Steps[m.stepIndex]
@@ -558,7 +657,10 @@ func (m Model) View() tea.View {
 		}
 		body := strings.Join(append(lines, help...), "\n")
 		progress := fmt.Sprintf("%d/%d", m.stepIndex+1, len(m.wizard.Steps))
-		keys := m.form.keys()
+		keys := append([]key.Binding{keyBinding("f9", "web installer")}, m.form.keys()...)
+		if m.controlled != "" {
+			body, keys = m.controlledView()
+		}
 		if m.confirm {
 			keys = []key.Binding{keyBinding("←/→", "choose"), keyBinding("esc", "cancel"), keyBinding("enter", "confirm")}
 		}

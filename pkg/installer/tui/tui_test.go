@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	v1 "github.com/harvester/harvester/pkg/installer/api/v1"
+	"github.com/harvester/harvester/pkg/installer/apiclient"
 )
 
 func press(k string) tea.KeyPressMsg {
@@ -486,4 +487,54 @@ func TestCheckBoxHelp(t *testing.T) {
 	assert.Equal(t, "first addon", f.help())
 	f.update(press("down"))
 	assert.Equal(t, "second addon", f.help(), "the help follows the cursor")
+}
+
+func TestWebInstaller(t *testing.T) {
+	m := newTestModel()
+	m = update(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = update(t, m, wizardMsg{wizard: &v1.Wizard{Steps: []v1.WizardStep{networkStep}}})
+
+	next, cmd := m.Update(press("f9"))
+	m = next.(Model)
+	require.NotNil(t, cmd, "F9 starts the web installer")
+	assert.Equal(t, screenWeb, m.screen)
+
+	m = update(t, m, webMsg{remote: &v1.Remote{Enabled: true, URLs: []string{"https://10.0.11.41"}, Code: "K7QM-3PXD",
+		Fingerprint: strings.TrimSuffix(strings.Repeat("AB:", 32), ":")}})
+	view := ansiCodes.ReplaceAllString(m.View().Content, "")
+	assert.Contains(t, view, "https://10.0.11.41")
+	assert.Contains(t, view, "K7QM-3PXD")
+	assert.Contains(t, view, "Waiting for a browser")
+	for i, line := range strings.Split(view, "\n") {
+		assert.LessOrEqual(t, len([]rune(line)), 80, "line %d is too wide", i)
+	}
+
+	m = update(t, m, webMsg{err: &apiclient.APIError{StatusCode: 409, Message: "this machine has no network address yet"}})
+	assert.Contains(t, ansiCodes.ReplaceAllString(m.View().Content, ""), "no network address")
+
+	m = update(t, m, press("esc"))
+	assert.Equal(t, screenWizard, m.screen, "esc goes back to the page")
+}
+
+func TestControlledFromBrowser(t *testing.T) {
+	m := newTestModel()
+	m = update(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = update(t, m, wizardMsg{wizard: &v1.Wizard{Steps: []v1.WizardStep{networkStep}}})
+	m = update(t, m, leaseMsg{err: &apiclient.APIError{StatusCode: 409,
+		Message: "the lease is held by browser at 10.0.0.9 until 2026-12-03T05:00:00Z"}})
+	assert.Equal(t, "browser at 10.0.0.9", m.controlled)
+	view := ansiCodes.ReplaceAllString(m.View().Content, "")
+	assert.Contains(t, view, "controlled from browser at 10.0.0.9")
+	assert.Contains(t, view, "t take back control")
+
+	m = update(t, m, press("space"))
+	assert.False(t, m.form.fields[0].checked["eth0"], "the page does not change while another client has control")
+	_, cmd := m.Update(press("t"))
+	assert.NotNil(t, cmd, "t takes control back")
+
+	m = update(t, m, installMsg{install: &v1.InstallStatus{Phase: v1.InstallRunning}})
+	assert.Equal(t, screenInstall, m.screen, "the console shows an install that the browser started")
+
+	m = update(t, m, controlMsg{})
+	assert.Empty(t, m.controlled)
 }

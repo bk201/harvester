@@ -317,3 +317,33 @@ func (c *Client) watchOnce(ctx context.Context, path string, after int64, fn fun
 	}
 	return false, after, scanner.Err()
 }
+
+// TakeLease takes the lease from the client that holds it, for example to
+// take control back from a browser.
+func (c *Client) TakeLease(ctx context.Context, holder string) (*v1.Lease, error) {
+	var out v1.Lease
+	if err := c.do(ctx, http.MethodPost, "/v1/session/lease", v1.LeaseRequest{Holder: holder, Takeover: true}, &out); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	c.token = out.Token
+	c.mu.Unlock()
+	return &out, nil
+}
+
+// Remote returns the state of the web installer.
+func (c *Client) Remote(ctx context.Context) (*v1.Remote, error) {
+	var out v1.Remote
+	return &out, c.do(ctx, http.MethodGet, "/v1/remote", nil, &out)
+}
+
+// EnableRemote starts the web installer.
+func (c *Client) EnableRemote(ctx context.Context) (*v1.Remote, error) {
+	var out v1.Remote
+	return &out, c.do(ctx, http.MethodPost, "/v1/remote", nil, &out)
+}
+
+// DisableRemote stops the web installer.
+func (c *Client) DisableRemote(ctx context.Context) error {
+	return c.do(ctx, http.MethodDelete, "/v1/remote", nil, nil)
+}
