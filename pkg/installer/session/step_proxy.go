@@ -15,8 +15,9 @@ type proxyStep struct {
 }
 
 func (s proxyStep) describe(_ *config.HarvesterConfig, _ *State) (*v1.WizardStep, error) {
-	return &v1.WizardStep{ID: StepProxy, Title: "Optional: configure proxy", Note: `Note: In the form of "http://[[user][:pass]@]host[:port]/".`,
-		Fields: []v1.WizardField{{ID: "proxy", Label: "Proxy address", Kind: v1.FieldText, Value: s.w.deps.Proxy()}}}, nil
+	return &v1.WizardStep{ID: StepProxy, Title: "HTTP proxy",
+		Fields: []v1.WizardField{{ID: "proxy", Label: "Proxy address", Kind: v1.FieldText, Value: s.w.deps.Proxy(),
+			Placeholder: "optional", Help: "http://[[user][:pass]@]host[:port]/"}}}, nil
 }
 
 func (s proxyStep) submit(_ *config.HarvesterConfig, _ *State, values map[string]string) (*Submission, error) {

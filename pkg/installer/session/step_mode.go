@@ -34,7 +34,7 @@ func (modeStep) describe(cfg *config.HarvesterConfig, st *State) (*v1.WizardStep
 		value = config.ModeCreate
 	}
 	return &v1.WizardStep{ID: StepMode, Title: title, Fields: []v1.WizardField{
-		{ID: "mode", Label: "Mode", Kind: v1.FieldSelect, Value: value, Options: options},
+		{ID: "mode", Label: "Mode", Kind: v1.FieldSelect, Value: value, Options: options, Preview: true},
 	}}, nil
 }
 
@@ -60,4 +60,8 @@ func (modeStep) submit(_ *config.HarvesterConfig, st *State, values map[string]s
 			cfg.Install.Role = config.RoleDefault
 		}
 	}), nil
+}
+
+func (modeStep) preview(draft *config.HarvesterConfig, values map[string]string) {
+	draft.Install.Mode = values["mode"]
 }

@@ -17,8 +17,9 @@ type passwordStep struct {
 }
 
 func (passwordStep) describe(_ *config.HarvesterConfig, _ *State) (*v1.WizardStep, error) {
-	return &v1.WizardStep{ID: StepPassword, Title: "Password change: set the default login password", Fields: []v1.WizardField{
-		{ID: "password", Label: "Password", Kind: v1.FieldPassword},
+	return &v1.WizardStep{ID: StepPassword, Title: "Login password", Fields: []v1.WizardField{
+		{ID: "password", Label: "Password", Kind: v1.FieldPassword,
+			Help: "The password of the rancher user. It is also set on this live system right away."},
 		{ID: "passwordConfirm", Label: "Confirm password", Kind: v1.FieldPassword},
 	}}, nil
 }

@@ -14,8 +14,9 @@ const StepConfigURL = "configUrl"
 type configURLStep struct{}
 
 func (configURLStep) describe(cfg *config.HarvesterConfig, _ *State) (*v1.WizardStep, error) {
-	return &v1.WizardStep{ID: StepConfigURL, Title: "Optional: remote Harvester config", Note: "Note: The config is fetched and merged before the install.",
-		Fields: []v1.WizardField{{ID: "configUrl", Label: "HTTP URL", Kind: v1.FieldText, Value: cfg.Install.ConfigURL}}}, nil
+	return &v1.WizardStep{ID: StepConfigURL, Title: "Remote configuration",
+		Fields: []v1.WizardField{{ID: "configUrl", Label: "Config URL", Kind: v1.FieldText, Value: cfg.Install.ConfigURL,
+			Placeholder: "optional", Help: "A Harvester config fetched and merged before the install."}}}, nil
 }
 
 func (configURLStep) submit(_ *config.HarvesterConfig, _ *State, values map[string]string) (*Submission, error) {

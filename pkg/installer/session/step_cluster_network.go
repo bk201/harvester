@@ -13,8 +13,6 @@ import (
 // address of a new cluster.
 const StepClusterNetwork = "clusterNetwork"
 
-const clusterNetworkNote = "Note: Defaults are pre-filled. For dual-stack, use comma-separated IPv4,IPv6 values (pod 10.52.0.0/16,fd52::/56; service 10.53.0.0/16,fd53::/112; DNS 10.53.0.10,fd53::a), with IPv4 first. DNS must be within the service CIDR; pod and service CIDRs must not overlap."
-
 type clusterNetworkStep struct{}
 
 func (clusterNetworkStep) describe(cfg *config.HarvesterConfig, _ *State) (*v1.WizardStep, error) {
@@ -38,10 +36,13 @@ func (clusterNetworkStep) describe(cfg *config.HarvesterConfig, _ *State) (*v1.W
 			dns = config.DefaultDualStackClusterDNS
 		}
 	}
-	return &v1.WizardStep{ID: StepClusterNetwork, Title: "Configure cluster network", Note: clusterNetworkNote, Fields: []v1.WizardField{
-		{ID: "podCIDR", Label: "Pod CIDR", Kind: v1.FieldText, Value: pod},
-		{ID: "serviceCIDR", Label: "Service CIDR", Kind: v1.FieldText, Value: service},
-		{ID: "clusterDNS", Label: "Cluster DNS IP", Kind: v1.FieldText, Value: dns},
+	return &v1.WizardStep{ID: StepClusterNetwork, Title: "Cluster network", Fields: []v1.WizardField{
+		{ID: "podCIDR", Label: "Pod CIDR", Kind: v1.FieldText, Value: pod,
+			Help: "Dual-stack: IPv4 first, then IPv6, for example 10.52.0.0/16,fd52::/56."},
+		{ID: "serviceCIDR", Label: "Service CIDR", Kind: v1.FieldText, Value: service,
+			Help: "Must not overlap the pod CIDR. Dual-stack: for example 10.53.0.0/16,fd53::/112."},
+		{ID: "clusterDNS", Label: "Cluster DNS IP", Kind: v1.FieldText, Value: dns,
+			Help: "Must be in the service CIDR. Dual-stack: for example 10.53.0.10,fd53::a."},
 	}}, nil
 }
 

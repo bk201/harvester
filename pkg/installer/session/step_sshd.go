@@ -19,20 +19,22 @@ type sshdStep struct{}
 
 func (sshdStep) describe(cfg *config.HarvesterConfig, _ *State) (*v1.WizardStep, error) {
 	fields := []v1.WizardField{
-		{ID: "sftp", Label: "SFTP", Kind: v1.FieldSelect, Value: strconv.FormatBool(cfg.OS.SSHD.SFTP), Options: enabledOptions},
+		{ID: "sftp", Label: "SFTP", Kind: v1.FieldSelect, Value: strconv.FormatBool(cfg.OS.SSHD.SFTP), Options: enabledOptions,
+			Help: "Lets SSH clients copy files to and from the node."},
+		{ID: "passwordAuth", Label: "Password login", Kind: v1.FieldSelect,
+			Value: strconv.FormatBool(!cfg.OS.SSHD.DisablePasswordAuth), Options: enabledOptions,
+			Help: "Disable it to allow only the imported SSH keys. It needs an SSH key URL."},
 	}
-	note := "Note: SFTP lets SSH clients copy files to and from the node."
-	if len(cfg.SSHAuthorizedKeys) > 0 {
-		fields = append(fields, v1.WizardField{ID: "passwordAuth", Label: "Password login", Kind: v1.FieldSelect,
-			Value: strconv.FormatBool(!cfg.OS.SSHD.DisablePasswordAuth), Options: enabledOptions})
-		note += " Disable password login to allow only the imported SSH keys."
-	}
-	return &v1.WizardStep{ID: StepSSHD, Title: "Optional: configure the SSH server", Note: note, Fields: fields}, nil
+	return &v1.WizardStep{ID: StepSSHD, Title: "SSH server", Fields: fields}, nil
 }
 
-func (sshdStep) submit(_ *config.HarvesterConfig, _ *State, values map[string]string) (*Submission, error) {
+func (sshdStep) submit(cfg *config.HarvesterConfig, _ *State, values map[string]string) (*Submission, error) {
 	sftp := values["sftp"] == "true"
 	passwordAuth := values["passwordAuth"] != "false"
+	// cfg holds the keys, or the key URL being imported on the same page.
+	if !passwordAuth && len(cfg.SSHAuthorizedKeys) == 0 {
+		return fieldError("passwordAuth", "Password login can only be disabled with SSH keys"), nil
+	}
 	return commitOnly(func(cfg *config.HarvesterConfig, _ *State) {
 		cfg.OS.SSHD.SFTP = sftp
 		cfg.OS.SSHD.DisablePasswordAuth = len(cfg.SSHAuthorizedKeys) > 0 && !passwordAuth

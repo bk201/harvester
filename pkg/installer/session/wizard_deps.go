@@ -24,7 +24,9 @@ type WizardDeps struct {
 	CheckDiskSizes func(install config.Install) error
 	// SuggestHostname fills in the hostname the DHCP server gave, if any.
 	SuggestHostname func(cfg *config.HarvesterConfig)
-	ApplyPassword   func(user, hash string) error
+	// GenerateHostname returns a random hostname.
+	GenerateHostname func() string
+	ApplyPassword    func(user, hash string) error
 	// SetUpNetwork applies the management network and checks it works.
 	SetUpNetwork   func(network config.Network, hostname string, ipv6Enabled bool) error
 	UpdateDNS      func(servers []string, vlanID int) error
@@ -54,6 +56,7 @@ func DefaultWizardDeps() WizardDeps {
 		SuggestHostname: func(cfg *config.HarvesterConfig) {
 			host.CheckDHCPHostname(cfg, false)
 		},
+		GenerateHostname: host.GenerateHostName,
 		ApplyPassword: func(user, hash string) error {
 			out, err := host.ApplyPassword(user, hash)
 			if err != nil {

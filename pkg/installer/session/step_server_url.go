@@ -15,8 +15,9 @@ type serverURLStep struct {
 }
 
 func (serverURLStep) describe(cfg *config.HarvesterConfig, _ *State) (*v1.WizardStep, error) {
-	return &v1.WizardStep{ID: StepServerURL, Title: "Configure management address", Note: "Note: Input VIP/domain name of the management node",
-		Fields: []v1.WizardField{{ID: "serverUrl", Label: "Management address", Kind: v1.FieldText, Value: cfg.ServerURL}}}, nil
+	return &v1.WizardStep{ID: StepServerURL, Title: "Management address",
+		Fields: []v1.WizardField{{ID: "serverUrl", Label: "Management address", Kind: v1.FieldText, Value: cfg.ServerURL,
+			Placeholder: "VIP or domain name", Help: "The VIP or domain name of the cluster to join."}}}, nil
 }
 
 func (s serverURLStep) submit(_ *config.HarvesterConfig, _ *State, values map[string]string) (*Submission, error) {

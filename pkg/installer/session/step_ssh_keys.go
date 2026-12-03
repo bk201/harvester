@@ -17,8 +17,9 @@ type sshKeysStep struct {
 }
 
 func (s *sshKeysStep) describe(_ *config.HarvesterConfig, _ *State) (*v1.WizardStep, error) {
-	return &v1.WizardStep{ID: StepSSHKeys, Title: "Optional: import SSH keys", Note: "For example: https://github.com/<username>.keys",
-		Fields: []v1.WizardField{{ID: "sshKeyUrl", Label: "HTTP URL", Kind: v1.FieldText, Value: s.url}}}, nil
+	return &v1.WizardStep{ID: StepSSHKeys, Title: "SSH keys",
+		Fields: []v1.WizardField{{ID: "sshKeyUrl", Label: "SSH key URL", Kind: v1.FieldText, Value: s.url,
+			Placeholder: "https://github.com/<user>.keys", Help: "Public keys at this URL can log in as rancher. Optional."}}}, nil
 }
 
 func (s *sshKeysStep) submit(cfg *config.HarvesterConfig, _ *State, values map[string]string) (*Submission, error) {
@@ -49,4 +50,16 @@ func (s *sshKeysStep) submit(cfg *config.HarvesterConfig, _ *State, values map[s
 		s.w.mu.Unlock()
 		return commit(keys), nil
 	}}, nil
+}
+
+// preview stands in for the keys of a new URL, so the SSH server step on
+// the same page knows keys are coming; the keys are fetched on submit.
+func (s *sshKeysStep) preview(draft *config.HarvesterConfig, values map[string]string) {
+	url := strings.TrimSpace(values["sshKeyUrl"])
+	switch {
+	case url == "":
+		draft.SSHAuthorizedKeys = nil
+	case url != s.url || len(draft.SSHAuthorizedKeys) == 0:
+		draft.SSHAuthorizedKeys = []string{url}
+	}
 }

@@ -16,12 +16,16 @@ func TestWipeDisksStep(t *testing.T) {
 	cfg.Install.Mode = config.ModeCreate
 	cfg.Install.Device = "/dev/vda"
 	st := &State{}
-	assert.Contains(t, w.Steps(cfg, st), StepWipeDisks)
+	page, err := w.Step(cfg, st, StepDisks)
+	require.NoError(t, err)
+	assert.Contains(t, fieldIDs(page), "wipeDisks", "the disks page offers the earlier installs")
 
 	assert.Equal(t, "/dev/vdx can't be wiped", submit(t, w, cfg, st, StepWipeDisks, map[string]string{"wipeDisks": "/dev/vdx"})["wipeDisks"])
 	require.Nil(t, submit(t, w, cfg, st, StepWipeDisks, map[string]string{"wipeDisks": "/dev/vdb"}))
 	assert.Equal(t, []string{"/dev/vdb"}, cfg.Install.WipeDisksList)
 
 	cfg.Install.Device = "/dev/vdb"
-	assert.NotContains(t, w.Steps(cfg, st), StepWipeDisks, "the installation disk is not offered for wiping")
+	page, err = w.Step(cfg, st, StepDisks)
+	require.NoError(t, err)
+	assert.NotContains(t, fieldIDs(page), "wipeDisks", "the installation disk is not offered for wiping")
 }

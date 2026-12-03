@@ -26,8 +26,9 @@ func (s *ntpStep) describe(cfg *config.HarvesterConfig, _ *State) (*v1.WizardSte
 	if value == "" && s.checked == nil {
 		value = defaultNTPServers
 	}
-	return &v1.WizardStep{ID: StepNTP, Title: "Configure NTP servers", Note: "Note: Use commas to separate NTP servers.",
-		Fields: []v1.WizardField{{ID: "ntpServers", Label: "NTP Servers", Kind: v1.FieldText, Value: value}}}, nil
+	return &v1.WizardStep{ID: StepNTP, Title: "NTP servers",
+		Fields: []v1.WizardField{{ID: "ntpServers", Label: "NTP servers", Kind: v1.FieldText, Value: value,
+			Help: "Separate servers with commas. The servers are checked before the next page."}}}, nil
 }
 
 func (s *ntpStep) submit(_ *config.HarvesterConfig, _ *State, values map[string]string) (*Submission, error) {

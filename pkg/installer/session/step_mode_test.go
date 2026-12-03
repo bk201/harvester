@@ -13,7 +13,7 @@ func TestMode(t *testing.T) {
 	cfg := config.NewHarvesterConfig()
 	st := &State{}
 
-	step, err := w.Step(cfg, st, StepMode)
+	step, err := describePart(w, cfg, st, StepMode)
 	require.NoError(t, err)
 	assert.Equal(t, config.ModeCreate, step.Fields[0].Value, "create is the default")
 	assert.Len(t, step.Fields[0].Options, 3)

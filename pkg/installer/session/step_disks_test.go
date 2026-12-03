@@ -242,7 +242,7 @@ func TestDisks(t *testing.T) {
 	cfg.Install.Mode = config.ModeCreate
 	st := &State{}
 
-	step, err := w.Step(cfg, st, StepDisks)
+	step, err := describePart(w, cfg, st, StepDisks)
 	require.NoError(t, err)
 	ids := fieldIDs(step)
 	assert.Equal(t, []string{"installationDisk", "skipLonghornDefaultDisk", "dataDisk", "persistentSize"}, ids)
@@ -250,7 +250,7 @@ func TestDisks(t *testing.T) {
 	assert.Equal(t, "Use the installation disk (vda 500G)", step.Fields[2].Options[0].Text)
 	assert.Equal(t, "150Gi", step.Fields[3].Value)
 
-	preview, err := w.Preview(cfg, st, StepDisks, map[string]string{"installationDisk": "/dev/vda", "skipLonghornDefaultDisk": "true"})
+	preview, err := previewPart(w, cfg, st, StepDisks, map[string]string{"installationDisk": "/dev/vda", "skipLonghornDefaultDisk": "true"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"installationDisk", "skipLonghornDefaultDisk"}, fieldIDs(preview), "skipping hides the data disk")
 	assert.Equal(t, DiskNoteSkipLonghorn, preview.Note)

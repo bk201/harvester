@@ -49,20 +49,31 @@ type previewer interface {
 	preview(draft *config.HarvesterConfig, values map[string]string)
 }
 
-// Wizard is the install wizard: which steps apply, their fields and how
-// their values are checked and applied. Steps keep the wizard state that is
-// not in the config, such as the last checked NTP servers; mu guards it.
+// Pages of the wizard that are not a single step.
+const (
+	StepCluster  = "cluster"
+	StepServices = "services"
+	StepSSH      = "ssh"
+)
+
+// Wizard is the install wizard: which pages apply, their fields and how
+// their values are checked and applied. Each page shows one or more steps;
+// the steps keep the wizard state that is not in the config, such as the
+// last checked NTP servers, and mu guards it.
 type Wizard struct {
 	deps WizardDeps
 
-	mu    sync.Mutex
+	mu sync.Mutex
+	// steps are the pages by ID.
 	steps map[string]step
+	// parts are the steps shown on the pages, by ID.
+	parts map[string]step
 }
 
 // NewWizard returns a wizard with the host operations.
 func NewWizard(deps WizardDeps) *Wizard {
 	w := &Wizard{deps: deps}
-	w.steps = map[string]step{
+	w.parts = map[string]step{
 		StepPreflight:      preflightStep{},
 		StepMode:           modeStep{},
 		StepRole:           roleStep{},
@@ -70,52 +81,78 @@ func NewWizard(deps WizardDeps) *Wizard {
 		StepDisks:          &disksStep{w: w},
 		StepWipeDisks:      wipeDisksStep{w: w},
 		StepNetwork:        &networkStep{w: w},
-		StepClusterNetwork: clusterNetworkStep{},
 		StepHostname:       hostnameStep{w: w},
 		StepDNS:            dnsStep{w: w},
 		StepVIP:            vipStep{w: w},
 		StepServerURL:      serverURLStep{w: w},
 		StepToken:          tokenStep{},
+		StepClusterNetwork: clusterNetworkStep{},
 		StepNTP:            &ntpStep{w: w},
 		StepProxy:          proxyStep{w: w},
+		StepConfigURL:      configURLStep{},
 		StepSSHKeys:        &sshKeysStep{w: w},
 		StepSSHD:           sshdStep{},
-		StepConfigURL:      configURLStep{},
 		StepConfirm:        confirmStep{},
+	}
+	p := w.parts
+	creating := func(cfg *config.HarvesterConfig) bool { return cfg.Install.Mode != config.ModeJoin }
+	joining := func(cfg *config.HarvesterConfig) bool { return cfg.Install.Mode == config.ModeJoin }
+	pages := []*page{
+		{id: StepPreflight, name: "Checks", title: "Hardware checks", parts: []part{{step: p[StepPreflight]}}},
+		{id: StepMode, name: "Mode", title: "Installation mode", parts: []part{
+			{step: p[StepMode]},
+			{name: "Role", step: p[StepRole], when: joining},
+		}},
+		{id: StepPassword, name: "Password", title: "Login password", parts: []part{{step: p[StepPassword]}}},
+		{id: StepDisks, name: "Disks", title: "Disks", parts: []part{
+			{step: p[StepDisks]},
+			{name: "Wipe disks", section: "Earlier installations", step: p[StepWipeDisks],
+				when: func(cfg *config.HarvesterConfig) bool { return len(w.wipeDiskOptions(cfg)) > 0 }},
+		}},
+		{id: StepNetwork, name: "Network", title: "Network", parts: []part{
+			{name: "Network", step: p[StepNetwork]},
+			{name: "Hostname", section: "Host", step: p[StepHostname]},
+			{name: "DNS", step: p[StepDNS]},
+		}},
+		{id: StepCluster, name: "Cluster", title: "Cluster", parts: []part{
+			{name: "VIP", step: p[StepVIP], when: creating},
+			{name: "Management address", step: p[StepServerURL], when: joining},
+			{name: "Token", step: p[StepToken]},
+			{name: "Cluster network", section: "Cluster network", step: p[StepClusterNetwork],
+				when: func(cfg *config.HarvesterConfig) bool { return cfg.Install.Mode == config.ModeCreate }},
+		}},
+		{id: StepServices, name: "Services", title: "Services", parts: []part{
+			{name: "NTP", step: p[StepNTP]},
+			{name: "Proxy", section: "HTTP proxy", step: p[StepProxy]},
+			{name: "Config URL", section: "Remote configuration", step: p[StepConfigURL]},
+		}},
+		{id: StepSSH, name: "SSH", title: "SSH access", parts: []part{
+			{name: "SSH keys", step: p[StepSSHKeys]},
+			{name: "SSH server", section: "SSH server", step: p[StepSSHD]},
+		}},
+		{id: StepConfirm, name: "Summary", title: "Summary", parts: []part{{step: p[StepConfirm]}}},
+	}
+	w.steps = map[string]step{}
+	for _, pg := range pages {
+		w.steps[pg.id] = pg
 	}
 	return w
 }
 
-// Steps returns the steps that apply, in order.
+// Steps returns the pages that apply, in order.
 func (w *Wizard) Steps(cfg *config.HarvesterConfig, st *State) []string {
 	var steps []string
 	if len(st.PreflightWarnings) > 0 && !st.AlreadyInstalled {
 		steps = append(steps, StepPreflight)
 	}
 	steps = append(steps, StepMode)
-	if cfg.Install.Mode == config.ModeJoin {
-		steps = append(steps, StepRole)
-	}
 	if !st.AlreadyInstalled {
 		steps = append(steps, StepPassword, StepDisks)
-		if len(w.wipeDiskOptions(cfg)) > 0 {
-			steps = append(steps, StepWipeDisks)
-		}
 		if st.InstallModeOnly {
 			return append(steps, StepConfirm)
 		}
 	}
-	steps = append(steps, StepNetwork)
-	if cfg.Install.Mode == config.ModeCreate {
-		steps = append(steps, StepClusterNetwork)
-	}
-	steps = append(steps, StepHostname, StepDNS)
-	if cfg.Install.Mode == config.ModeJoin {
-		steps = append(steps, StepServerURL)
-	} else {
-		steps = append(steps, StepVIP)
-	}
-	return append(steps, StepToken, StepNTP, StepProxy, StepSSHKeys, StepSSHD, StepConfigURL, StepConfirm)
+	return append(steps, StepNetwork, StepCluster, StepServices, StepSSH, StepConfirm)
 }
 
 // Next returns the step after the given one, or "" after the last.
@@ -153,15 +190,21 @@ func (w *Wizard) Step(cfg *config.HarvesterConfig, st *State, id string) (*v1.Wi
 // Preview returns the step as it would be with the values, without
 // checking or applying them.
 func (w *Wizard) Preview(cfg *config.HarvesterConfig, st *State, id string, values map[string]string) (*v1.WizardStep, error) {
+	s, err := w.lookup(cfg, st, id)
+	if err != nil {
+		return nil, err
+	}
 	draft, err := cfg.DeepCopy()
 	if err != nil {
 		return nil, err
 	}
 	draftState := *st
-	if p, ok := w.steps[id].(previewer); ok {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if p, ok := s.(previewer); ok {
 		p.preview(draft, values)
 	}
-	return w.Step(draft, &draftState, id)
+	return s.describe(draft, &draftState)
 }
 
 // Submit checks the values of a step. It returns field errors, or how to

@@ -23,22 +23,24 @@ func (vipStep) describe(cfg *config.HarvesterConfig, _ *State) (*v1.WizardStep, 
 		mode = config.NetworkMethodDHCP
 	}
 	fields := []v1.WizardField{
-		{ID: "vipMode", Label: "VIP Mode", Kind: v1.FieldSelect, Value: mode, Preview: true, Options: []v1.WizardOption{
+		{ID: "vipMode", Label: "VIP mode", Kind: v1.FieldSelect, Value: mode, Preview: true, Options: []v1.WizardOption{
 			{Value: config.NetworkMethodDHCP, Text: "DHCP"},
 			{Value: config.NetworkMethodStatic, Text: "Static"},
 		}},
 	}
-	note := ""
+	fields[0].Help = "The address of the cluster's management interface, moved to another node when this one fails."
 	if mode == config.NetworkMethodDHCP {
-		fields = append(fields, v1.WizardField{ID: "vipHwAddr", Label: "MAC Address", Kind: v1.FieldText, Value: cfg.VipHwAddr})
-		note = "Note: Optionally, the MAC address of the VIP. A random one is used if empty."
+		help := "The MAC address the VIP is requested for. Empty: a random one."
 		if cfg.Vip != "" && cfg.VipMode == config.NetworkMethodDHCP {
-			note = fmt.Sprintf("VIP %s was obtained through DHCP. %s", cfg.Vip, note)
+			help = fmt.Sprintf("DHCP gave the VIP %s. %s", cfg.Vip, help)
 		}
+		fields = append(fields, v1.WizardField{ID: "vipHwAddr", Label: "VIP MAC address", Kind: v1.FieldText, Value: cfg.VipHwAddr,
+			Placeholder: "random", Help: help})
 	} else {
-		fields = append(fields, v1.WizardField{ID: "vip", Label: "VIP", Kind: v1.FieldText, Value: cfg.Vip})
+		fields = append(fields, v1.WizardField{ID: "vip", Label: "VIP", Kind: v1.FieldText, Value: cfg.Vip,
+			Help: "An unused IPv4 address in the management network."})
 	}
-	return &v1.WizardStep{ID: StepVIP, Title: "Configure VIP", Note: note, Fields: fields}, nil
+	return &v1.WizardStep{ID: StepVIP, Title: "Virtual IP", Fields: fields}, nil
 }
 
 func (s vipStep) submit(cfg *config.HarvesterConfig, _ *State, values map[string]string) (*Submission, error) {
@@ -77,4 +79,7 @@ func (s vipStep) submit(cfg *config.HarvesterConfig, _ *State, values map[string
 
 func (vipStep) preview(draft *config.HarvesterConfig, values map[string]string) {
 	draft.VipMode = values["vipMode"]
+	if draft.VipMode == config.NetworkMethodStatic {
+		draft.Vip = strings.TrimSpace(values["vip"])
+	}
 }

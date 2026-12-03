@@ -21,7 +21,7 @@ func TestVIP(t *testing.T) {
 	assert.Equal(t, "10.0.0.100", cfg.Vip)
 	assert.Equal(t, config.NetworkMethodDHCP, cfg.VipMode)
 
-	preview, err := w.Preview(cfg, st, StepVIP, map[string]string{"vipMode": "static"})
+	preview, err := previewPart(w, cfg, st, StepVIP, map[string]string{"vipMode": "static"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"vipMode", "vip"}, fieldIDs(preview))
 }

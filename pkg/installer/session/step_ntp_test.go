@@ -16,7 +16,7 @@ func TestNTP(t *testing.T) {
 	cfg.Install.Mode = config.ModeCreate
 	st := &State{}
 
-	step, err := w.Step(cfg, st, StepNTP)
+	step, err := describePart(w, cfg, st, StepNTP)
 	require.NoError(t, err)
 	assert.Equal(t, defaultNTPServers, step.Fields[0].Value)
 

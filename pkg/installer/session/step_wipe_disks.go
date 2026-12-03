@@ -19,8 +19,8 @@ type wipeDisksStep struct {
 
 func (s wipeDisksStep) describe(cfg *config.HarvesterConfig, _ *State) (*v1.WizardStep, error) {
 	return &v1.WizardStep{ID: StepWipeDisks, Title: "Wipe disks",
-		Note: "Note: These disks hold an earlier Harvester installation. Selected disks are wiped.",
-		Fields: []v1.WizardField{{ID: "wipeDisks", Label: "Wipe Disks", Kind: v1.FieldMultiSelect,
+		Fields: []v1.WizardField{{ID: "wipeDisks", Label: "Disks to wipe", Kind: v1.FieldMultiSelect,
+			Help:  "These disks hold an earlier Harvester installation. Selected disks are wiped.",
 			Value: strings.Join(cfg.Install.WipeDisksList, ","), Options: s.w.wipeDiskOptions(cfg)}},
 	}, nil
 }

@@ -12,12 +12,12 @@ const StepToken = "token"
 type tokenStep struct{}
 
 func (tokenStep) describe(cfg *config.HarvesterConfig, _ *State) (*v1.WizardStep, error) {
-	note := "Note: The token is used for adding nodes to the cluster"
+	help := "Other nodes use this token to join the cluster."
 	if cfg.Install.Mode == config.ModeJoin {
-		note = "Note: Input the token of the existing cluster"
+		help = "The token of the cluster to join."
 	}
-	return &v1.WizardStep{ID: StepToken, Title: "Configure cluster token", Note: note,
-		Fields: []v1.WizardField{{ID: "token", Label: "Cluster token", Kind: v1.FieldPassword}}}, nil
+	return &v1.WizardStep{ID: StepToken, Title: "Cluster token",
+		Fields: []v1.WizardField{{ID: "token", Label: "Cluster token", Kind: v1.FieldPassword, Help: help}}}, nil
 }
 
 func (tokenStep) submit(_ *config.HarvesterConfig, _ *State, values map[string]string) (*Submission, error) {

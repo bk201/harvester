@@ -19,6 +19,8 @@ type fakeHost struct {
 	networkErr  error
 	appliedPass string
 	network     *config.Network
+	// dhcpHostname is the hostname from DHCP, if any.
+	dhcpHostname string
 }
 
 func (f *fakeHost) deps() WizardDeps {
@@ -32,10 +34,11 @@ func (f *fakeHost) deps() WizardDeps {
 				{Name: "eth1", HwAddr: "52:54:00:00:00:02", State: v1.NICStateLowerDown},
 			}, nil
 		},
-		NICHwAddr:       func(string) (string, error) { return "52:54:00:00:00:01", nil },
-		DiskSizeBytes:   func(string) (uint64, error) { return 500 * gib, nil },
-		CheckDiskSizes:  func(config.Install) error { return nil },
-		SuggestHostname: func(cfg *config.HarvesterConfig) { cfg.Hostname = "from-dhcp" },
+		NICHwAddr:        func(string) (string, error) { return "52:54:00:00:00:01", nil },
+		DiskSizeBytes:    func(string) (uint64, error) { return 500 * gib, nil },
+		CheckDiskSizes:   func(config.Install) error { return nil },
+		SuggestHostname:  func(cfg *config.HarvesterConfig) { cfg.Hostname = f.dhcpHostname },
+		GenerateHostname: func() string { return "harvester-abcde" },
 		ApplyPassword: func(_, hash string) error {
 			f.appliedPass = hash
 			return nil
@@ -57,10 +60,11 @@ func (f *fakeHost) deps() WizardDeps {
 	}
 }
 
-// submit submits a step and applies it, as the server does.
+// submit submits a step (a part of a page) and applies it, as the server
+// does with pages.
 func submit(t *testing.T, w *Wizard, cfg *config.HarvesterConfig, st *State, id string, values map[string]string) map[string]string {
 	t.Helper()
-	sub, err := w.Submit(cfg, st, id, values)
+	sub, err := w.parts[id].submit(cfg, st, values)
 	require.NoError(t, err)
 	if len(sub.Errors) > 0 {
 		return sub.Errors
@@ -85,14 +89,12 @@ func TestSteps(t *testing.T) {
 			name:  "create with preflight warnings",
 			mode:  config.ModeCreate,
 			state: State{PreflightWarnings: []string{"low memory"}},
-			want: []string{StepPreflight, StepMode, StepPassword, StepDisks, StepNetwork, StepClusterNetwork, StepHostname, StepDNS,
-				StepVIP, StepToken, StepNTP, StepProxy, StepSSHKeys, StepSSHD, StepConfigURL, StepConfirm},
+			want:  []string{StepPreflight, StepMode, StepPassword, StepDisks, StepNetwork, StepCluster, StepServices, StepSSH, StepConfirm},
 		},
 		{
 			name: "join",
 			mode: config.ModeJoin,
-			want: []string{StepMode, StepRole, StepPassword, StepDisks, StepNetwork, StepHostname, StepDNS,
-				StepServerURL, StepToken, StepNTP, StepProxy, StepSSHKeys, StepSSHD, StepConfigURL, StepConfirm},
+			want: []string{StepMode, StepPassword, StepDisks, StepNetwork, StepCluster, StepServices, StepSSH, StepConfirm},
 		},
 		{
 			name:  "install binaries only",
@@ -104,8 +106,7 @@ func TestSteps(t *testing.T) {
 			name:  "already installed skips the password and disks, and the preflight checks",
 			mode:  config.ModeCreate,
 			state: State{AlreadyInstalled: true, PreflightWarnings: []string{"low memory"}},
-			want: []string{StepMode, StepNetwork, StepClusterNetwork, StepHostname, StepDNS,
-				StepVIP, StepToken, StepNTP, StepProxy, StepSSHKeys, StepSSHD, StepConfigURL, StepConfirm},
+			want:  []string{StepMode, StepNetwork, StepCluster, StepServices, StepSSH, StepConfirm},
 		},
 	}
 	for _, tc := range testCases {
@@ -156,4 +157,21 @@ func fieldIDs(step *v1.WizardStep) []string {
 		ids = append(ids, f.ID)
 	}
 	return ids
+}
+
+// describePart describes a step (a part of a page).
+func describePart(w *Wizard, cfg *config.HarvesterConfig, st *State, id string) (*v1.WizardStep, error) {
+	return w.parts[id].describe(cfg, st)
+}
+
+// previewPart describes a step with the values set, as a page preview does.
+func previewPart(w *Wizard, cfg *config.HarvesterConfig, st *State, id string, values map[string]string) (*v1.WizardStep, error) {
+	draft, err := cfg.DeepCopy()
+	if err != nil {
+		return nil, err
+	}
+	if p, ok := w.parts[id].(previewer); ok {
+		p.preview(draft, values)
+	}
+	return w.parts[id].describe(draft, st)
 }

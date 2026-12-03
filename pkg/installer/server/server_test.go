@@ -96,10 +96,11 @@ func newTestEnv(t *testing.T, mode session.Mode, state *session.State) *testEnv 
 			ListNICs: func() ([]v1.NIC, error) {
 				return []v1.NIC{{Name: "eth0", HwAddr: "52:54:00:00:00:01", State: v1.NICStateUp}}, nil
 			},
-			NICHwAddr:       func(string) (string, error) { return "52:54:00:00:00:01", nil },
-			SetUpNetwork:    func(config.Network, string, bool) error { return nil },
-			SuggestHostname: func(*config.HarvesterConfig) {},
-			Proxy:           func() string { return "" },
+			NICHwAddr:        func(string) (string, error) { return "52:54:00:00:00:01", nil },
+			SetUpNetwork:     func(config.Network, string, bool) error { return nil },
+			SuggestHostname:  func(*config.HarvesterConfig) {},
+			GenerateHostname: func() string { return "node-generated" },
+			Proxy:            func() string { return "" },
 		},
 	}
 	cfg := config.NewHarvesterConfig()
@@ -478,7 +479,8 @@ func TestWizard(t *testing.T) {
 	require.Equal(t, v1.OperationSucceeded, op.Phase, op.Error)
 	var done v1.WizardResult
 	require.NoError(t, json.Unmarshal(op.Result, &done))
-	assert.Equal(t, session.StepClusterNetwork, done.Next)
+	assert.Equal(t, session.StepCluster, done.Next)
+	assert.Equal(t, "node-generated", env.srv.cfg.Hostname, "the network page sets the hostname")
 	assert.Equal(t, "eth0", env.srv.cfg.ManagementInterface.Interfaces[0].Name)
 
 	resp, _ = env.do(t, http.MethodGet, "/v1/wizard/steps/serverUrl", "", nil)

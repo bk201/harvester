@@ -14,17 +14,19 @@ func TestSSHD(t *testing.T) {
 	cfg.Install.Mode = config.ModeCreate
 	st := &State{}
 
-	step, err := w.Step(cfg, st, StepSSHD)
+	step, err := describePart(w, cfg, st, StepSSHD)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"sftp"}, fieldIDs(step), "password login can only be disabled with SSH keys")
+	assert.Equal(t, []string{"sftp", "passwordAuth"}, fieldIDs(step))
 	assert.Equal(t, "false", step.Fields[0].Value, "SFTP is off by default")
 
-	require.Nil(t, submit(t, w, cfg, st, StepSSHD, map[string]string{"sftp": "true", "passwordAuth": "false"}))
+	assert.Equal(t, "Password login can only be disabled with SSH keys",
+		submit(t, w, cfg, st, StepSSHD, map[string]string{"sftp": "true", "passwordAuth": "false"})["passwordAuth"])
+	require.Nil(t, submit(t, w, cfg, st, StepSSHD, map[string]string{"sftp": "true", "passwordAuth": "true"}))
 	assert.True(t, cfg.OS.SSHD.SFTP)
-	assert.False(t, cfg.OS.SSHD.DisablePasswordAuth, "password login stays on without keys")
+	assert.False(t, cfg.OS.SSHD.DisablePasswordAuth)
 
 	require.Nil(t, submit(t, w, cfg, st, StepSSHKeys, map[string]string{"sshKeyUrl": "https://example.com/keys"}))
-	step, err = w.Step(cfg, st, StepSSHD)
+	step, err = describePart(w, cfg, st, StepSSHD)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"sftp", "passwordAuth"}, fieldIDs(step))
 	assert.Equal(t, "true", step.Fields[0].Value, "the step shows what was submitted before")
@@ -32,7 +34,7 @@ func TestSSHD(t *testing.T) {
 	require.Nil(t, submit(t, w, cfg, st, StepSSHD, map[string]string{"sftp": "true", "passwordAuth": "false"}))
 	assert.True(t, cfg.OS.SSHD.DisablePasswordAuth)
 
-	confirm, err := w.Step(cfg, st, StepConfirm)
+	confirm, err := describePart(w, cfg, st, StepConfirm)
 	require.NoError(t, err)
 	assert.Contains(t, confirm.Note, "SFTP: enabled")
 	assert.Contains(t, confirm.Note, "disable SSH password auth: yes")

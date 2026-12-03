@@ -69,9 +69,10 @@ func (s *networkStep) describe(cfg *config.HarvesterConfig, _ *State) (*v1.Wizar
 	}
 
 	fields := []v1.WizardField{
-		{ID: "interfaces", Label: "Management NIC", Kind: v1.FieldMultiSelect, Value: strings.Join(names, ","), Options: nicOptions},
-		{ID: "vlanId", Label: "VLAN ID (optional)", Kind: v1.FieldText, Value: vlan},
-		{ID: "bondMode", Label: "Bond Mode", Kind: v1.FieldSelect, Value: bondMode, Options: bondOptions},
+		{ID: "interfaces", Label: "Management NICs", Kind: v1.FieldMultiSelect, Value: strings.Join(names, ","), Options: nicOptions,
+			Help: "Select one or more NICs; more than one NIC forms a bond."},
+		{ID: "vlanId", Label: "VLAN ID", Kind: v1.FieldText, Value: vlan, Placeholder: "none", Help: "1-4094, or empty for no VLAN."},
+		{ID: "bondMode", Label: "Bond mode", Kind: v1.FieldSelect, Value: bondMode, Options: bondOptions},
 		{ID: "method", Label: "IPv4 Method", Kind: v1.FieldSelect, Value: method, Preview: true, Options: []v1.WizardOption{
 			{Value: config.NetworkMethodDHCP, Text: "Automatic (DHCP)"},
 			{Value: config.NetworkMethodStatic, Text: "Static"},
@@ -83,16 +84,16 @@ func (s *networkStep) describe(cfg *config.HarvesterConfig, _ *State) (*v1.Wizar
 			mtu = strconv.Itoa(network.MTU)
 		}
 		fields = append(fields,
-			v1.WizardField{ID: "address", Label: "IPv4 Address", Kind: v1.FieldText, Value: network.IP},
-			v1.WizardField{ID: "mask", Label: "IPv4 Mask", Kind: v1.FieldText, Value: network.SubnetMask},
+			v1.WizardField{ID: "address", Label: "IPv4 address", Kind: v1.FieldText, Value: network.IP,
+				Help: "An address, or an address with a prefix such as 10.0.0.5/24."},
+			v1.WizardField{ID: "mask", Label: "Netmask", Kind: v1.FieldText, Value: network.SubnetMask, Placeholder: "from the prefix"},
 			v1.WizardField{ID: "gateway", Label: "Gateway", Kind: v1.FieldText, Value: network.Gateway},
-			v1.WizardField{ID: "mtu", Label: "MTU (optional)", Kind: v1.FieldText, Value: mtu},
+			v1.WizardField{ID: "mtu", Label: "MTU", Kind: v1.FieldText, Value: mtu, Placeholder: "default"},
 		)
 	}
 	fields = append(fields, v1.WizardField{ID: "networkType", Label: "Network type", Kind: v1.FieldSelect, Value: networkType,
 		Options: []v1.WizardOption{{Value: networkTypeIPv4, Text: "IPv4 only"}, {Value: networkTypeDual, Text: "Dual-stack (IPv4,IPv6)"}}})
-	return &v1.WizardStep{ID: StepNetwork, Title: "Configure network", Fields: fields,
-		Note: "Note: Select one or more NICs for the management network; more than one NIC forms a bond."}, nil
+	return &v1.WizardStep{ID: StepNetwork, Title: "Management network", Fields: fields}, nil
 }
 
 func (s *networkStep) submit(cfg *config.HarvesterConfig, _ *State, values map[string]string) (*Submission, error) {
