@@ -175,3 +175,11 @@ func previewPart(w *Wizard, cfg *config.HarvesterConfig, st *State, id string, v
 	}
 	return w.parts[id].describe(draft, st)
 }
+
+func TestPreflightWarnings(t *testing.T) {
+	w := NewWizard((&fakeHost{}).deps())
+	step, err := w.Step(config.NewHarvesterConfig(), &State{PreflightWarnings: []string{"low memory", "virtualized"}}, StepPreflight)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"low memory", "virtualized"}, step.Warnings)
+	assert.NotContains(t, step.Note, "low memory", "the warnings are not repeated in the note")
+}

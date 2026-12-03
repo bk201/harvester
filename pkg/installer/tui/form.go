@@ -302,8 +302,11 @@ func (f *form) keys() []key.Binding {
 	back := keyBinding("esc", "back")
 	if len(f.fields) == 0 {
 		next := keyBinding("enter", "continue")
-		if f.step.ID == confirmStep {
+		switch {
+		case f.step.ID == confirmStep:
 			next = keyBinding("enter", "install")
+		case len(f.step.Warnings) > 0:
+			next = keyBinding("enter", "proceed anyway")
 		}
 		if len(f.step.Summary) > 0 {
 			return []key.Binding{next, keyBinding("↑/↓", "scroll"), back}
@@ -371,6 +374,9 @@ func focusLines(lines []string) (int, int) {
 // focusMark.
 func (f *form) lines() []string {
 	var out []string
+	if len(f.step.Warnings) > 0 {
+		out = append(out, warningLines(f.step.Warnings, f.width)...)
+	}
 	if len(f.step.Summary) > 0 {
 		out = append(out, summaryLines(f.step.Summary, f.width)...)
 	}
@@ -402,11 +408,31 @@ func (f *form) lines() []string {
 		}
 		out = append(out, strings.Split(wrap.Render(f.step.Note), "\n")...)
 	}
+	if len(f.step.Warnings) > 0 && len(f.fields) == 0 {
+		out = append(out, "", "Press "+styleBright.Render("Enter")+" to proceed anyway.")
+	}
 	if msg := f.errors[""]; msg != "" {
 		out = append(out, "")
 		out = append(out, strings.Split(wrap.Foreground(colorError).Render("! "+msg), "\n")...)
 	}
 	return out
+}
+
+// warningLines renders warnings in a box with the warning color.
+func warningLines(warnings []string, width int) []string {
+	border := styleWarn
+	inner := max(10, width-4)
+	out := []string{border.Render("┌" + strings.Repeat("─", width-2) + "┐")}
+	for _, w := range warnings {
+		for i, l := range strings.Split(lipgloss.NewStyle().Width(inner-2).Render(w), "\n") {
+			mark := "  "
+			if i == 0 {
+				mark = styleWarn.Render("! ")
+			}
+			out = append(out, border.Render("│")+" "+padRight(mark+styleBright.Render(strings.TrimRight(l, " ")), inner)+" "+border.Render("│"))
+		}
+	}
+	return append(out, border.Render("└"+strings.Repeat("─", width-2)+"┘"), "")
 }
 
 // hasParent tells whether the field is shown under another field.

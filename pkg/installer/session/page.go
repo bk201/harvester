@@ -50,6 +50,7 @@ func (p *page) describe(cfg *config.HarvesterConfig, st *State) (*v1.WizardStep,
 		}
 		out.Fields = append(out.Fields, fields...)
 		out.Summary = append(out.Summary, d.Summary...)
+		out.Warnings = append(out.Warnings, d.Warnings...)
 		if d.Note != "" {
 			notes = append(notes, d.Note)
 		}

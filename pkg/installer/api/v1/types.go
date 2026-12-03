@@ -251,6 +251,9 @@ type WizardStep struct {
 	Title  string        `json:"title"`
 	Note   string        `json:"note,omitempty"`
 	Fields []WizardField `json:"fields,omitempty"`
+	// Warnings are problems the user should know about before going on,
+	// for example from the hardware checks; clients show them as warnings.
+	Warnings []string `json:"warnings,omitempty"`
 	// Summary is read-only content shown before the fields, for example
 	// the choices of the other steps on the confirmation step.
 	Summary []SummarySection `json:"summary,omitempty"`

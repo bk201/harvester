@@ -443,3 +443,11 @@ func TestConfirmInstall(t *testing.T) {
 	assert.NotNil(t, cmd, "install submits the summary")
 	assert.NotEmpty(t, next.(Model).busy)
 }
+
+func TestWarnings(t *testing.T) {
+	f := newForm(v1.WizardStep{ID: "preflight", Warnings: []string{"Only 15GiB RAM detected."}, Note: "Harvester may not work well."}, nil, 60)
+	view := ansiCodes.ReplaceAllString(f.view(20), "")
+	assert.Contains(t, view, "! Only 15GiB RAM detected.")
+	assert.Contains(t, view, "Press Enter to proceed anyway.")
+	assert.Equal(t, "proceed anyway", f.keys()[0].Help().Desc)
+}
