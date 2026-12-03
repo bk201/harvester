@@ -60,7 +60,11 @@ pkg/installer/
 │   ├── run.go       starts the Bubble Tea program, releases the lease on exit
 │   ├── app.go       Model: screens (wizard / install / dashboard), Update() message handling,
 │   │                lease renewal, submit → operation → next step, event handling, View()
-│   ├── form.go      generic form: renders any WizardStep's fields, keys, values
+│   ├── layout.go    the screen: title bar, list of pages, content box, key bar
+│   ├── form.go      generic form: picks a widget per field (radio, list, selector, check
+│   │                boxes, text), help, errors, sections, summary; scrolls to the focus
+│   ├── install.go   install stages, progress bar, output, full log
+│   ├── dashboard.go installed node: logo, management URL, cluster and node status, unlock
 │   └── theme.go     16-colour styles that work on the Linux console
 │
 ├── server/          ── server side ─────────────────────────────────────────────
@@ -76,14 +80,17 @@ pkg/installer/
 │   └── http.go      Authenticator hook (allows all on the root-only socket), request logging
 ├── session/
 │   ├── session.go   Start(): decide the mode, preflight, boot config; State (non-config choices)
-│   ├── wizard.go    Wizard: the step interface, NewWizard (the map of steps), Steps() (the
-│   │                order and which steps apply), Step/Preview/Submit lookups, Next()
+│   ├── wizard.go    Wizard: the step interface, NewWizard (the steps and the pages made of
+│   │                them), Steps() (which pages apply), Step/Preview/Submit lookups, Next()
+│   ├── page.go      a page: shows several steps as sections, checks them together on a
+│   │                draft, applies them in order and commits them together
 │   ├── step_*.go    one file per step: its ID, describe(), submit(), and preview() when its
 │   │                fields change as the user types (step_network.go, step_sshd.go, …)
 │   └── wizard_deps.go  WizardDeps: the host operations the steps use (tests replace them)
 ├── engine/
 │   ├── run.go       Run(): complete and check the config, then install or configure
 │   ├── install.go   Install(): env + config files, run harv-install, stream its output
+│   ├── progress.go  Progress: install stages and percent from the install output
 │   ├── webhooks.go  STARTED / SUCCEEDED / FAILED webhooks
 │   └── output.go    Output interface (the server turns each line into a log event)
 ├── host/            the machine: disks.go (lsblk), network.go (NetworkManager), vip.go (DHCP),
@@ -136,7 +143,7 @@ Submitting the network step, which is asynchronous:
 ## The pattern
 
 1. **The server owns the state; the client is a view.** The draft config lives in the server. The client never builds a `HarvesterConfig`; it sends field values by ID.
-2. **The server describes the UI as data.** `GET /v1/wizard` returns the ordered steps for the current choices. Each step is a title, a note and fields of four kinds (`text`, `password`, `select`, `multiselect`). The client renders any step the same way, so a new step needs no client or API change.
+2. **The server describes the UI as data.** `GET /v1/wizard` returns the ordered pages for the current choices. Each page is a name, a title, a note, summary sections and fields of four kinds (`text`, `password`, `select`, `multiselect`) with labels, help, placeholders, section headings, and options with details and descriptions. The client renders any page the same way and picks the widget for each field from this data, so a new step needs no client or API change.
 3. **Commands return quickly; long work becomes an operation.** A step that changes the live system for a while (network, DNS, the VIP over DHCP, the server URL check, NTP, fetching SSH keys) returns an operation ID right away and runs in the background. The step is done when the operation succeeds.
 4. **Progress is an event stream.** Operations, the install log, the install phase and the dashboard are published as numbered events over Server-Sent Events. A client that connects late, or reconnects, sends `Last-Event-ID` and gets the events it missed.
 5. **One writer, many readers.** Requests that change the session need a lease token. Any number of clients can read and follow the events.
@@ -223,7 +230,8 @@ sequenceDiagram
 Notes:
 
 - `Submit` works on a copy of the config. Nothing changes until `Run` succeeds and its `Commit` is applied under the server lock. A failed network apply leaves the draft config as it was.
-- The step list is fetched again after every step, because choices change it: the install mode adds or removes the token, VIP and server URL steps, and importing SSH keys adds the password login field to the SSH server step.
+- The page list is fetched again after every page, because choices change it: install binaries only skips the network and later pages, and the install mode decides which steps the cluster page shows.
+- The wizard's `step` in the API is a page. A page is made of steps (`page.go`), each in its own `step_*.go` file; the network page, for example, shows the network, hostname and DNS steps.
 - Errors keyed by `""` belong to the step, not a field. A failed operation is shown the same way.
 
 ## Install, events and reconnecting
@@ -317,12 +325,12 @@ Note: a preview submit currently also goes through `requireLease`, as the route 
 All the work is in `pkg/installer/session`; the API and the client do not change. `step_sshd.go` is a small, complete example.
 
 1. Create `step_foo.go` with the step ID constant (`const StepFoo = "foo"`), a type (`type fooStep struct{}`, or with `w *Wizard` when it needs host operations from `WizardDeps`), and its two methods:
-   - `describe(cfg, st)` returns the step: `ID`, `Title`, `Note`, and `Fields` with an `ID`, `Label`, `Kind`, the current `Value` read from the config, and `Options` for selects. Set `Preview: true` on a field whose value changes what the step shows, and add a `preview(draft, values)` method that sets those values in the draft config.
+   - `describe(cfg, st)` returns the step: `ID`, `Title`, `Note`, and `Fields` with an `ID`, `Label`, `Kind`, the current `Value` read from the config, `Options` for selects, and optionally `Help` and `Placeholder`. Set `Preview: true` on a select whose value changes what the page shows.
    - `submit(cfg, st, values)` checks the values and returns `fieldError(...)` for bad input. Otherwise it returns `commitOnly(func(cfg, st) {...})` for a step that only changes the config, or a `Submission{Async: true, Run: ...}` when it has to touch the live system first.
-2. Register it in the map in `NewWizard` (`wizard.go`). `TestEveryStepIsRegistered` fails if you forget.
-3. Put the ID where it belongs in `Steps()` (`wizard.go`). Skip it there when it doesn't apply to the mode or role.
-4. If the confirmation page should list the choice, add it to `step_confirm.go`.
-5. Test it in `step_foo_test.go` with the `fakeHost` deps from `wizard_test.go`, through `Step`, `Preview` and `Submit`.
+   - `preview(draft, values)`, when a later step on the same page depends on this step's values or a field has `Preview: true`: it sets the values in the draft config.
+2. Add it to the `parts` map in `NewWizard` (`wizard.go`), and to a page there as a `part` with a `name` for error messages, a `section` heading if it starts a new group, and a `when` condition if it doesn't always apply. For a new page, add the page there and its ID to `Steps()`; `TestEveryStepIsRegistered` fails if a page is missing.
+3. If the summary should list the choice, add it to `step_confirm.go`.
+4. Test the step in `step_foo_test.go` with the `fakeHost` deps from `wizard_test.go` (`describePart`, `submit`), and the page in `page_test.go` (`submitPage`).
 
 State a step must remember between submits (for example `ntpStep.checked`, the last NTP servers checked) is a field of the step type. The wizard's lock is held while `describe` and `submit` run; code that runs later, in `Run` or the commit, takes `s.w.mu` itself.
 

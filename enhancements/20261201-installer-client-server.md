@@ -68,9 +68,9 @@ There are no changes to Harvester's Kubernetes API or CRDs. The installer gets a
 | Session | `POST /v1/session/lease`, `DELETE /v1/session/lease`, `GET /v1/config` (secrets masked), `PATCH /v1/config` (JSON merge patch), `POST /v1/config/validate` |
 | Inventory | `GET /v1/disks`, `GET /v1/nics` |
 | Operations | `POST /v1/operations/apply-network`, `POST /v1/operations/check-ntp`, `POST /v1/operations/vip-dhcp`, `GET /v1/operations/{id}`, `GET /v1/operations/{id}/events` |
-| Install | `POST /v1/install`, `GET /v1/install`, `GET /v1/install/events` (log and status), `POST /v1/install/cancel-reboot` |
+| Install | `POST /v1/install`, `GET /v1/install`, `GET /v1/install/events` (log and status, with the install stages, overall progress and the time of the pending reboot), `POST /v1/install/cancel-reboot` |
 | Dashboard | `GET /v1/dashboard`, `GET /v1/dashboard/events`, `POST /v1/console/unlock` |
-| Wizard | `GET /v1/wizard` (ordered step list for the mode and role), `GET /v1/wizard/steps/{step}`, `POST /v1/wizard/steps/{step}` (check a step and apply it, returning field-keyed errors, the next step, or an operation for steps that change the live system; with `preview`, return the step's fields for the values given without applying them) |
+| Wizard | `GET /v1/wizard` (ordered list of pages for the mode and role), `GET /v1/wizard/steps/{step}`, `POST /v1/wizard/steps/{step}` (check a page and apply it, returning field-keyed errors, the next page, or an operation for pages that change the live system; with `preview`, return the page's fields for the values given without applying them) |
 
 Only one client at a time holds the session lease and may change the session; it renews the 60-second lease with its token and sends the token in the `X-Installer-Lease` header. Other clients can read and follow events. The server describes each wizard step as a list of fields (text, password, select, multi-select) with labels, options and notes, so the client only lays them out; a select marked `preview` asks the server for the step again when it changes, because it shows or hides other fields (for example the static VIP address). `PATCH /v1/config` rejects unknown fields and keeps the current value of secrets sent back masked. Operations change the live system in the background and report through their event stream. Events have increasing IDs; the server keeps the last 50000, so a client that connects late or reconnects with `Last-Event-ID` gets what it missed. The install runs on a copy of the draft config and runs once per server start, as in the console. Without a user interface, `harvester-installer ctl` drives the same API.
 
@@ -107,7 +107,7 @@ The current `pkg/installer/console` package is split into:
 - `pkg/installer/host`: host operations (network apply, NIC listing, DHCP and VIP, disk enumeration, NTP, DNS, SSH key and remote config fetch, live password change, console detection). Commands run through an injectable runner so they can be faked in tests.
 - `pkg/installer/validate`: the existing `ConfigValidator` plus the per-field checks that are currently inline in panels, returning errors keyed by field.
 - `pkg/installer/engine`: the install sequence now in `installPanel.PreShow`, plus `doInstall`, `configureInstalledNode` and webhooks. Output goes to an `EventSink` (log line, phase change, result) instead of a gocui panel.
-- `pkg/installer/session`: mode detection (dashboard, configure installed node, install, automatic), the draft config, and the wizard rules that decide which steps apply. Each wizard step is a type in its own `step_*.go` file that describes its fields, checks and applies its values, and keeps the state it needs between submits; `Wizard.Steps()` in `wizard.go` decides the order and which steps apply, from the draft config and the session state.
+- `pkg/installer/session`: mode detection (dashboard, configure installed node, install, automatic), the draft config, and the wizard rules that decide which steps apply. Each wizard step is a type in its own `step_*.go` file that describes its fields, checks and applies its values, and keeps the state it needs between submits. Pages (`page.go`) combine steps: mode (with the role when joining), password, disks (with earlier installs to wipe), network (with the hostname and DNS), cluster (VIP or management address, token, cluster network), services (NTP, proxy, remote config), SSH, and the summary. A page checks all its steps on a draft that holds the values of the steps before, returns all field errors together, then applies the steps in order and commits them together. `NewWizard` in `wizard.go` defines the pages and `Wizard.Steps()` decides which pages apply, from the draft config and the session state.
 - `pkg/installer/dashboard`: management URL, cluster and node status as structured values.
 - `pkg/installer/server` and `pkg/installer/api/v1`: the HTTP server, operation registry, event broadcaster and API types. Only the Go standard library is used for the server.
 - `pkg/installer/apiclient`: a typed client for the API over the Unix socket, including the SSE reader. Used by the UI and by `harvester-installer ctl`.
@@ -119,11 +119,13 @@ The current `pkg/installer/console` package is split into:
 
 #### Client
 
-The client is `pkg/installer/tui`, started as `harvester-installer ui`. It uses Bubble Tea v2 (`charm.land/bubbletea/v2`), Lip Gloss v2 for styling and layout, and Bubbles v2 components (text input, spinner, progress bar, viewport for the install log, table for the dashboard). The wizard steps are Bubble Tea models; each step sends its fields to the server and shows the field errors it gets back.
+The client is `pkg/installer/tui`, started as `harvester-installer ui`. It uses Bubble Tea v2 (`charm.land/bubbletea/v2`), Lip Gloss v2 for styling and layout, and Bubbles v2 components: text input, spinner, viewport for the install log, progress bar, and key bindings with help for the key bar.
+
+Every screen has a title bar, a box with the list of pages on the left and the content on the right, and a key bar with the keys of the focused field. Below 72 columns the list of pages is left out and the page title shows "n/N". The client chooses a widget for each field from its data: a few short choices on one line as radio buttons, choices with a description or detail (install modes, disks) as a vertical list, longer choice lists as a selector changed with Left and Right, and check boxes with aligned details for NICs. The server sends section headings, help shown while a field has the focus, and placeholders. A page taller than the screen scrolls to keep the focused field visible. The summary page shows the choices in sections, in two columns on a wide screen. The install screen shows the stages with a progress bar and the last lines of the output; a key shows the whole log. The dashboard shows the management URL and the cluster and node status in a box, with the name in block letters when the screen has at least 30 lines.
 
 The client imports only `pkg/installer/api/v1` and `pkg/installer/apiclient`, never the host, engine or session packages, so it cannot change the system except through the API. A Go lint rule (`depguard`) enforces this. The API types are shared Go types, so no code generation is needed.
 
-The client keeps no state of its own across restarts: on start it reads the system info, the step list and the config, and attaches to the install event stream if an install is running.
+The client keeps no state of its own across restarts: on start it reads the system info, the page list and the config, and attaches to the install event stream if an install is running.
 
 Building the client into the same binary keeps packaging as it is today. It can be moved to its own binary later without changing the API.
 
@@ -153,7 +155,7 @@ The installer runs on the Linux virtual console and on serial consoles, both wit
 
 #### Licensing
 
-All modules linked into the client are under MIT or BSD-3-Clause licences: Bubble Tea, Bubbles, Lip Gloss, `charmbracelet/colorprofile`, `charmbracelet/ultraviolet` and `charmbracelet/x/*`, `clipperhouse/*`, `go-colorful`, `go-runewidth`, `muesli/cancelreader`, `rivo/uniseg` and `xo/terminfo` (MIT), and `golang.org/x/sys`, `golang.org/x/sync` and `atotto/clipboard` (BSD-3-Clause). There is no native code and nothing under LGPL. They are declared in `go.mod`, so the FOSSA workflow scans them like the rest of the module.
+All modules linked into the client are under MIT or BSD-3-Clause licences: Bubble Tea, Bubbles, Lip Gloss, `charmbracelet/colorprofile`, `charmbracelet/harmonica` (used by the progress bar), `charmbracelet/ultraviolet` and `charmbracelet/x/*`, `clipperhouse/*`, `go-colorful`, `go-runewidth`, `muesli/cancelreader`, `rivo/uniseg` and `xo/terminfo` (MIT), and `golang.org/x/sys`, `golang.org/x/sync` and `atotto/clipboard` (BSD-3-Clause). There is no native code and nothing under LGPL. They are declared in `go.mod`, so the FOSSA workflow scans them like the rest of the module.
 
 #### Phases
 
@@ -222,7 +224,7 @@ Open questions:
 
 Possible improvements, not planned for now:
 
-- Make the wizard flow easier to see in the code. `Wizard.Steps()` computes the step list from the draft config and the session state with nested conditions and an early return for "install binaries only", so the full flow for each mode only appears after tracing the code. Options:
+- Make the wizard flow easier to see in the code. `Wizard.Steps()` computes the page list from the draft config and the session state with conditions and an early return for "install binaries only", and each page has its own conditions for its steps, so the full flow for each mode only appears after tracing the code. Options:
   - A table of every step in order, each with its implementation and a named condition for when it applies (for example `joining`, `creating`, `freshNode` for "not installed yet", `configuresNode` for "not install binaries only"). `Steps()` keeps the rows whose condition holds. The table would also replace the map of steps in `NewWizard`. The flow reads top to bottom at the cost of repeating `configuresNode` on most rows. This is the preferred option.
   - One explicit step list per flow (create, join, install binaries only). The most literal, but the optional steps (preflight, wipe disks) and the already-installed variants still need conditions, and a new common step must be added to every list.
   - A test that computes the flow for each mode and state and writes a Mermaid diagram into the documentation, failing when the file is out of date. It explains the code rather than simplifying it, and can be combined with either option above.
