@@ -24,12 +24,11 @@ This enhancement splits the installer into two processes. A **server** (`harvest
 - A `harvester-installer serve` process that exposes that backend through a versioned HTTP/JSON API over a Unix socket, with streamed install logs and progress.
 - A new console client built with Bubble Tea that covers both the install wizard and the post-install dashboard, with the same flows and key bindings as today, and that talks to the server only through the API.
 - Automatic installs run entirely in the server; any client that attaches shows progress.
-- The API is designed so a remote client (TCP, TLS, token) can be added later without changing the endpoints.
+- A web installer: the console can serve the same installer to a browser over HTTPS, for people who reach the machine over the network.
 - The gocui UI, the `widgets` package, the `gocui` dependency and the `termbox-go` replace directive are removed.
 
 ### Non-goals
 
-- A remote or web client. Only the local Unix socket is implemented here.
 - Changing the installed OS layout, `harv-install`, `elemental`, or the Harvester configuration format.
 - Changing what the wizard asks for. Screens may look different but collect the same data.
 - Graphical (framebuffer or X) installers.
@@ -129,6 +128,27 @@ The client keeps no state of its own across restarts: on start it reads the syst
 
 Building the client into the same binary keeps packaging as it is today. It can be moved to its own binary later without changing the API.
 
+#### Web installer
+
+The web client is `installer-web/` at the root of the repository: a Vue 3, Vite and TypeScript project built to static files, which the installer embeds with the `webui` build tag. It shows the same pages from the same page data as the console, with the same widget rules (radio buttons, lists with detail columns, drop-downs, check boxes), a help panel, and Back and Next buttons. Its TypeScript API types are generated from `pkg/installer/api/v1` by a Go test that fails when they are out of date.
+
+The console client stays the default. F9 on the console starts the web installer, which serves HTTPS on port 443 of all addresses of the live system (so it keeps working when the network page changes the address), and shows:
+
+- the URLs, one per address of the live system,
+- a sign-in code of eight characters,
+- the SHA-256 fingerprint of the self-signed certificate, to compare with the browser's certificate warning.
+
+Security model:
+
+- The web installer is off until someone at the console turns it on, and stops when the console turns it off (`x` on its screen), when the server exits, or when the machine reboots after the install.
+- Only the local socket, which only root can open, can start or stop it and read the code; browsers never see the code.
+- A browser signs in with the code and gets a session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`). Requests that change the session also need the lease token in a header, which a cross-site form cannot send. Wrong codes are limited to five a minute per client, and ten wrong codes replace the code.
+- Responses forbid framing and loading anything from elsewhere (`Content-Security-Policy`, `X-Frame-Options`).
+
+Control: signing in takes the lease, so the browser has control and the console shows who has it instead of the page. Any client can take control back (`t` on the console, "Take control" in the browser); lease events, which never carry the token, tell the other clients at once. When the browser goes away, the console gets control again when its lease renewal succeeds. The console follows an install that the browser starts.
+
+Applying the network can change the address the browser uses: the browser asks first and says where to reconnect (the static address, or the console for a DHCP one); the session survives on the server, and the same code signs in again.
+
 #### Terminal constraints
 
 The installer runs on the Linux virtual console and on serial consoles, both with `TERM=linux` (`start-installer.sh` sets it). The [feasibility spike](#feasibility-spike) on a real Linux console showed these rules for the client's theme and behaviour:
@@ -155,7 +175,7 @@ The installer runs on the Linux virtual console and on serial consoles, both wit
 
 #### Licensing
 
-All modules linked into the client are under MIT or BSD-3-Clause licences: Bubble Tea, Bubbles, Lip Gloss, `charmbracelet/colorprofile`, `charmbracelet/harmonica` (used by the progress bar), `charmbracelet/ultraviolet` and `charmbracelet/x/*`, `clipperhouse/*`, `go-colorful`, `go-runewidth`, `muesli/cancelreader`, `rivo/uniseg` and `xo/terminfo` (MIT), and `golang.org/x/sys`, `golang.org/x/sync` and `atotto/clipboard` (BSD-3-Clause). There is no native code and nothing under LGPL. They are declared in `go.mod`, so the FOSSA workflow scans them like the rest of the module.
+All modules linked into the client are under MIT or BSD-3-Clause licences: Bubble Tea, Bubbles, Lip Gloss, `charmbracelet/colorprofile`, `charmbracelet/harmonica` (used by the progress bar), `charmbracelet/ultraviolet` and `charmbracelet/x/*`, `clipperhouse/*`, `go-colorful`, `go-runewidth`, `muesli/cancelreader`, `rivo/uniseg` and `xo/terminfo` (MIT), and `golang.org/x/sys`, `golang.org/x/sync` and `atotto/clipboard` (BSD-3-Clause). There is no native code and nothing under LGPL. The web client uses Vue (MIT) at run time; its build tools (Vite, TypeScript, Vitest) are not shipped. They are declared in `go.mod`, so the FOSSA workflow scans them like the rest of the module.
 
 #### Phases
 
