@@ -90,7 +90,9 @@ func newForm(step v1.WizardStep, typed map[string]string, width int) *form {
 		default:
 			field.input = textinput.New()
 			field.input.Prompt = ""
-			field.input.Placeholder = def.Placeholder
+			if def.Placeholder != "" {
+				field.input.Placeholder = "(" + def.Placeholder + ")"
+			}
 			field.input.SetStyles(inputStyles())
 			field.input.SetValue(value)
 			field.input.SetWidth(f.valueWidth() - 1)
@@ -115,7 +117,7 @@ func widgetFor(def v1.WizardField, width int) widget {
 			if o.Description != "" || o.Detail != "" {
 				return widgetList
 			}
-			total += lipgloss.Width(o.Text) + 7
+			total += lipgloss.Width(o.Text) + 3
 		}
 		if len(def.Options) <= 3 && total <= width {
 			return widgetRadio
@@ -275,6 +277,26 @@ func (f *form) update(msg tea.KeyPressMsg) (formAction, tea.Cmd) {
 	return formNone, nil
 }
 
+// help is the help for the focused field: the description of its chosen
+// option and its help text. The screen shows it in an area of its own, so
+// it is not mistaken for a value.
+func (f *form) help() string {
+	if len(f.fields) == 0 {
+		return ""
+	}
+	field := f.fields[f.focus]
+	var parts []string
+	if field.widget == widgetList && len(field.def.Options) > 0 {
+		if d := field.def.Options[field.choice].Description; d != "" {
+			parts = append(parts, d)
+		}
+	}
+	if field.def.Help != "" {
+		parts = append(parts, field.def.Help)
+	}
+	return strings.Join(parts, " ")
+}
+
 // keys are the key bindings for the focused field, for the key bar.
 func (f *form) keys() []key.Binding {
 	back := keyBinding("esc", "back")
@@ -352,42 +374,25 @@ func (f *form) lines() []string {
 	if len(f.step.Summary) > 0 {
 		out = append(out, summaryLines(f.step.Summary, f.width)...)
 	}
-	indent := strings.Repeat(" ", markerWidth+labelWidth)
-	vw := f.valueWidth()
-	wrapValue := func(text string, style lipgloss.Style) []string {
-		wrapped := strings.Split(lipgloss.NewStyle().Width(vw).Render(text), "\n")
-		ls := make([]string, 0, len(wrapped))
-		for _, l := range wrapped {
-			ls = append(ls, indent+style.Render(strings.TrimRight(l, " ")))
+	// Fields shown under another field's chosen option.
+	nested := map[string][]int{}
+	for i, field := range f.fields {
+		if f.hasParent(field) {
+			nested[field.def.Under] = append(nested[field.def.Under], i)
 		}
-		return ls
 	}
 
 	for i, field := range f.fields {
-		focused := i == f.focus
+		if f.hasParent(field) {
+			continue
+		}
 		if field.def.Section != "" {
 			if len(out) > 0 {
 				out = append(out, "")
 			}
-			out = append(out, sectionLine(field.def.Section, f.width))
+			out = append(out, sectionLine(field.def.Section, f.width), "")
 		}
-		values := field.valueLines(focused, vw)
-		block := labelLines(field.def.Label, focused, values[0])
-		for _, v := range values[1:] {
-			block = append(block, indent+v)
-		}
-		if focused && field.def.Help != "" {
-			block = append(block, wrapValue(field.def.Help, styleDim)...)
-		}
-		if msg := f.errors[field.def.ID]; msg != "" {
-			block = append(block, wrapValue("! "+msg, styleError)...)
-		}
-		if focused {
-			for j := range block {
-				block[j] += focusMark
-			}
-		}
-		out = append(out, block...)
+		out = append(out, f.fieldBlock(i, nested[field.def.ID])...)
 	}
 
 	wrap := lipgloss.NewStyle().Width(f.width)
@@ -402,6 +407,85 @@ func (f *form) lines() []string {
 		out = append(out, strings.Split(wrap.Foreground(colorError).Render("! "+msg), "\n")...)
 	}
 	return out
+}
+
+// hasParent tells whether the field is shown under another field.
+func (f *form) hasParent(field *formField) bool {
+	return field.def.Under != "" && slices.ContainsFunc(f.fields, func(p *formField) bool {
+		return p.def.ID == field.def.Under && p.widget == widgetList
+	})
+}
+
+// wrapped wraps text to the width, each line after the prefix.
+func wrapped(text string, style lipgloss.Style, prefix string, width int) []string {
+	lines := strings.Split(lipgloss.NewStyle().Width(max(10, width)).Render(text), "\n")
+	out := make([]string, 0, len(lines))
+	for _, l := range lines {
+		out = append(out, prefix+style.Render(strings.TrimRight(l, " ")))
+	}
+	return out
+}
+
+// fieldBlock renders a field with its label, the fields under it, its help
+// and its error.
+func (f *form) fieldBlock(i int, children []int) []string {
+	field := f.fields[i]
+	focused := i == f.focus
+	vw := f.valueWidth()
+	indent := strings.Repeat(" ", markerWidth+labelWidth)
+
+	values, after := field.valueLines(focused, vw)
+	inner := make([]string, 0, len(children)*2)
+	for _, j := range children {
+		inner = append(inner, f.nestedBlock(j)...)
+	}
+	values = slices.Insert(values, after, inner...)
+
+	block := labelLines(field.def.Label, focused, values[0])
+	for _, v := range values[1:] {
+		block = append(block, indent+v)
+	}
+	if msg := f.errors[field.def.ID]; msg != "" {
+		block = append(block, wrapped("! "+msg, styleError, indent, vw)...)
+	}
+	if focused {
+		for j := range block {
+			block[j] += focusMark
+		}
+	}
+	return block
+}
+
+// nestedIndent is how far a field under an option is indented.
+const nestedIndent = 4
+
+// nestedBlock renders a field shown under another field's option, as
+// lines of the value column.
+func (f *form) nestedBlock(i int) []string {
+	field := f.fields[i]
+	focused := i == f.focus
+	pad := strings.Repeat(" ", nestedIndent)
+	valuePad := pad + strings.Repeat(" ", markerWidth)
+	width := f.valueWidth() - len(valuePad)
+
+	label := "  " + field.def.Label
+	if focused {
+		label = styleBright.Render("▶ " + field.def.Label)
+	}
+	block := []string{pad + label}
+	values, _ := field.valueLines(focused, width)
+	for _, v := range values {
+		block = append(block, valuePad+v)
+	}
+	if msg := f.errors[field.def.ID]; msg != "" {
+		block = append(block, wrapped("! "+msg, styleError, valuePad, width)...)
+	}
+	if focused {
+		for j := range block {
+			block[j] += focusMark
+		}
+	}
+	return block
 }
 
 // labelLines renders a label with the first value line. A label too long
@@ -420,80 +504,85 @@ func labelLines(label string, focused bool, value string) []string {
 // sectionLine is a heading with a rule to the width.
 func sectionLine(title string, width int) string {
 	rule := max(0, width-lipgloss.Width(title)-1)
-	return styleHeading.Render(title) + " " + styleDim.Render(strings.Repeat("─", rule))
+	return styleHeading.Render(title) + " " + styleRule.Render(strings.Repeat("─", rule))
 }
 
-// valueLines renders the value of a field, one or more lines.
-func (field *formField) valueLines(focused bool, width int) []string {
+// chip renders a chosen option: filled with the selection color when the
+// field has the focus, light otherwise.
+func chip(text string, focused bool) string {
+	if focused {
+		return styleSelected.Render(text)
+	}
+	return styleChip.Render(text)
+}
+
+// valueLines renders the value of a field, one or more lines. For a list,
+// it also returns the line after the chosen option, where the fields under
+// it go.
+func (field *formField) valueLines(focused bool, width int) ([]string, int) {
 	opts := field.def.Options
 	switch field.widget {
 	case widgetRadio:
 		parts := make([]string, 0, len(opts))
 		for i, o := range opts {
-			mark := "( ) "
+			text := " " + o.Text + " "
 			if i == field.choice {
-				mark = "(•) "
-			}
-			text := mark + o.Text
-			if focused && i == field.choice {
-				text = styleSelected.Render(text)
+				text = chip(text, focused)
 			}
 			parts = append(parts, text)
 		}
-		return []string{strings.Join(parts, "   ")}
+		return []string{strings.Join(parts, " ")}, 1
 	case widgetCycle:
 		text := ""
 		if len(opts) > 0 {
 			text = opts[field.choice].Text
 		}
 		if focused {
-			return []string{styleBright.Render("← ") + styleSelected.Render(text) + styleBright.Render(" →")}
+			return []string{styleBright.Render("← ") + styleSelected.Render(" "+text+" ") + styleBright.Render(" →")}, 1
 		}
-		return []string{text}
+		return []string{text}, 1
 	case widgetList, widgetChecks:
 		if len(opts) == 0 {
-			return []string{styleDim.Render("(none)")}
+			return []string{styleDim.Render("(none)")}, 1
 		}
 		textWidth := 0
 		for _, o := range opts {
 			textWidth = max(textWidth, lipgloss.Width(o.Text))
 		}
 		var lines []string
+		after := 0
 		for i, o := range opts {
-			var mark string
-			var current bool
+			cell := " " + o.Text + strings.Repeat(" ", textWidth-lipgloss.Width(o.Text)) + " "
+			var line string
 			if field.widget == widgetList {
-				mark, current = "( ) ", i == field.choice
-				if current {
-					mark = "(•) "
+				line = cell
+				if i == field.choice {
+					line = chip(cell, focused)
 				}
 			} else {
-				mark, current = "[ ] ", i == field.cursor
+				mark := "[ ]"
 				if field.checked[o.Value] {
-					mark = "[x] "
+					mark = "[x]"
+				}
+				line = mark + cell
+				if focused && i == field.cursor {
+					line = styleSelected.Render(mark + cell)
 				}
 			}
-			text := mark + o.Text
 			if o.Detail != "" {
-				text += strings.Repeat(" ", textWidth-lipgloss.Width(o.Text)+2)
-			}
-			if focused && current {
-				text = styleSelected.Render(text)
-			}
-			line := text
-			if o.Detail != "" {
-				line += styleDim.Render(o.Detail)
+				line += " " + styleDim.Render(o.Detail)
 			}
 			lines = append(lines, lipgloss.NewStyle().MaxWidth(width).Render(line))
-			if o.Description != "" && field.widget == widgetList {
-				for _, d := range strings.Split(lipgloss.NewStyle().Width(max(10, width-4)).Render(o.Description), "\n") {
-					lines = append(lines, "    "+styleDim.Render(strings.TrimRight(d, " ")))
-				}
+			if i == field.choice {
+				after = len(lines)
 			}
 		}
-		return lines
+		if field.widget == widgetChecks {
+			after = len(lines)
+		}
+		return lines, after
 	}
-	return []string{field.input.View()}
+	return []string{field.input.View()}, 1
 }
 
 // summaryLines renders summary sections, in two columns when the width
@@ -506,7 +595,7 @@ func summaryLines(sections []v1.SummarySection, width int) []string {
 			if i > 0 {
 				out = append(out, "")
 			}
-			out = append(out, sectionLine(s.Title, w))
+			out = append(out, sectionLine(s.Title, w), "")
 			for _, item := range s.Items {
 				value := lipgloss.NewStyle().Width(valueWidth).Render(item.Value)
 				for j, v := range strings.Split(value, "\n") {
@@ -514,7 +603,7 @@ func summaryLines(sections []v1.SummarySection, width int) []string {
 					if j == 0 {
 						label = item.Label
 					}
-					out = append(out, styleDim.Width(labelWidth).Render(label)+strings.TrimRight(v, " "))
+					out = append(out, styleDim.Width(labelWidth).Render(label)+styleBright.Render(strings.TrimRight(v, " ")))
 				}
 			}
 		}

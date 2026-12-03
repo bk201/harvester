@@ -532,10 +532,18 @@ func (m Model) View() tea.View {
 		if m.readOnly != "" {
 			extra = append(extra, "", styleWarn.Render(m.readOnly))
 		}
-		body := m.form.view(height - len(extra))
-		if len(extra) > 0 {
-			body += "\n" + strings.Join(extra, "\n")
+		// The help of the focused field goes at the bottom, under a rule.
+		var help []string
+		if text := m.form.help(); text != "" {
+			help = append([]string{"", styleRule.Render(strings.Repeat("─", l.contentWidth))},
+				wrapped(text, styleDim, "", l.contentWidth)...)
 		}
+		lines := strings.Split(m.form.view(height-len(extra)-len(help)), "\n")
+		lines = append(lines, extra...)
+		for len(lines) < height-len(help) {
+			lines = append(lines, "")
+		}
+		body := strings.Join(append(lines, help...), "\n")
 		progress := fmt.Sprintf("%d/%d", m.stepIndex+1, len(m.wizard.Steps))
 		content = l.screen(m.titleBar(l), pages, step.Title, progress, body, m.form.keys())
 	default:

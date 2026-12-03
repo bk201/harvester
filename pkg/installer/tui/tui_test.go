@@ -112,7 +112,7 @@ func TestFormLongLabel(t *testing.T) {
 	lines := strings.Split(ansiCodes.ReplaceAllString(newForm(step, nil, 70).view(10), ""), "\n")
 	require.Len(t, lines, 2, "a long label takes a line of its own")
 	assert.Equal(t, "▶ SSH password authentication", strings.TrimSpace(lines[0]), "the focused label is marked")
-	assert.Equal(t, strings.Repeat(" ", markerWidth+labelWidth)+"(•) Enabled   ( ) Disabled", strings.TrimRight(lines[1], " "))
+	assert.Equal(t, strings.Repeat(" ", markerWidth+labelWidth)+" Enabled   Disabled", strings.TrimRight(lines[1], " "))
 }
 
 func TestWidgets(t *testing.T) {
@@ -139,8 +139,8 @@ func TestWidgets(t *testing.T) {
 	assert.Equal(t, 3, f.focus)
 
 	view := ansiCodes.ReplaceAllString(f.view(30), "")
-	assert.Contains(t, view, "(•) Join")
-	assert.Contains(t, view, "A new cluster", "descriptions show under their option")
+	assert.Contains(t, view, "Join")
+	assert.NotContains(t, view, "A new cluster", "only the chosen option of the focused list is described")
 	assert.Contains(t, view, "vda 500G  QEMU HARDDISK", "details show in a column")
 }
 
@@ -356,4 +356,40 @@ func TestScreensFit(t *testing.T) {
 			assertConsoleGlyphs(t, view)
 		}
 	}
+}
+
+func TestNestedField(t *testing.T) {
+	step := v1.WizardStep{ID: "mode", Fields: []v1.WizardField{
+		{ID: "mode", Label: "Mode", Kind: v1.FieldSelect, Value: "join", Options: []v1.WizardOption{
+			{Value: "create", Text: "Create", Description: "A new cluster"},
+			{Value: "join", Text: "Join", Description: "An existing cluster"},
+			{Value: "install", Text: "Install only", Description: "Binaries only"},
+		}},
+		{ID: "role", Label: "Role", Kind: v1.FieldSelect, Under: "mode", Value: "worker", Options: []v1.WizardOption{
+			{Value: "default", Text: "Default", Description: "Any role"}, {Value: "worker", Text: "Worker", Description: "Workloads only"},
+		}},
+	}}
+	f := newForm(step, nil, 70)
+	lines := strings.Split(ansiCodes.ReplaceAllString(f.view(30), ""), "\n")
+	join := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "Join") })
+	role := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "Role") })
+	install := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "Install only") })
+	assert.Less(t, join, role, "the role follows the join option")
+	assert.Less(t, role, install, "the role comes before the next option")
+	assert.Contains(t, lines[role+2], "Worker")
+
+	f.update(press("enter"))
+	assert.Equal(t, 1, f.focus, "enter moves into the field under the option")
+	assert.Contains(t, ansiCodes.ReplaceAllString(f.view(30), ""), "▶ Role")
+}
+
+func TestHelpArea(t *testing.T) {
+	m := newTestModel()
+	m = update(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = update(t, m, wizardMsg{wizard: &v1.Wizard{Steps: []v1.WizardStep{networkStep}}})
+	assert.NotContains(t, m.form.view(18), "More than one NIC forms a bond", "help is not shown among the fields")
+	lines := strings.Split(ansiCodes.ReplaceAllString(m.View().Content, ""), "\n")
+	help := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "More than one NIC forms a bond") })
+	require.Positive(t, help)
+	assert.Equal(t, len(lines)-3, help, "the help is at the bottom of the content")
 }

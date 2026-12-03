@@ -41,7 +41,9 @@ func (m Model) dashboardView() string {
 	panelWidth := min(width-6, 70)
 	var panel []string
 	d := m.dashboard
-	row := func(label, value string) string { return styleDim.Width(labelWidth).Render(label) + value }
+	row := func(label, value string) string {
+		return styleDim.Width(labelWidth).Render(label) + styleBright.Render(value)
+	}
 	if d == nil {
 		panel = append(panel, m.spin.View()+" Loading...")
 	} else {
@@ -51,17 +53,19 @@ func (m Model) dashboardView() string {
 		}
 		panel = append(panel,
 			sectionLine("Cluster", panelWidth),
+			"",
 			row("Management URL", url),
 			row("Status", statusText(d.ClusterStatus)),
 			"",
 			sectionLine("Node", panelWidth),
+			"",
 			row("Hostname", d.Hostname),
 			row("IP address", d.Address),
 			row("Status", statusText(d.NodeStatus)),
 		)
 	}
 	if m.screen == screenUnlock {
-		panel = append(panel, "", sectionLine("Shell", panelWidth),
+		panel = append(panel, "", sectionLine("Shell", panelWidth), "",
 			row("Admin password", m.password.View()))
 		if m.unlockErr != "" {
 			panel = append(panel, row("", styleError.Render("! "+m.unlockErr)))

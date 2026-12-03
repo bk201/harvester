@@ -90,6 +90,7 @@ func TestModePage(t *testing.T) {
 	preview, err := w.Preview(cfg, st, StepMode, map[string]string{"mode": config.ModeJoin})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"mode", "role"}, fieldIDs(preview), "joining asks for the role")
+	assert.Equal(t, "mode", preview.Fields[1].Under, "the role is shown under the join mode")
 
 	errs, _ := submitPage(t, w, cfg, st, StepMode, map[string]string{"mode": config.ModeJoin, "role": config.RoleWitness})
 	require.Nil(t, errs)

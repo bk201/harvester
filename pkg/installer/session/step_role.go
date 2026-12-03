@@ -11,10 +11,10 @@ import (
 const StepRole = "role"
 
 var roleOptions = []v1.WizardOption{
-	{Value: config.RoleDefault, Text: "Default Role (Management or Worker)"},
-	{Value: config.RoleMgmt, Text: "Management Role"},
-	{Value: config.RoleWitness, Text: "Witness Role"},
-	{Value: config.RoleWorker, Text: "Worker Role"},
+	{Value: config.RoleDefault, Text: "Default", Description: "Management or worker, as the cluster needs."},
+	{Value: config.RoleMgmt, Text: "Management", Description: "Runs the control plane."},
+	{Value: config.RoleWitness, Text: "Witness", Description: "Keeps the etcd quorum; runs no workloads."},
+	{Value: config.RoleWorker, Text: "Worker", Description: "Runs workloads only."},
 }
 
 type roleStep struct{}
@@ -25,7 +25,8 @@ func (roleStep) describe(cfg *config.HarvesterConfig, _ *State) (*v1.WizardStep,
 		value = config.RoleDefault
 	}
 	return &v1.WizardStep{ID: StepRole, Title: "Choose installation role", Fields: []v1.WizardField{
-		{ID: "role", Label: "Role", Kind: v1.FieldSelect, Value: value, Options: roleOptions},
+		// Shown under the "join" mode, which it belongs to.
+		{ID: "role", Label: "Role", Kind: v1.FieldSelect, Value: value, Options: roleOptions, Under: "mode"},
 	}}, nil
 }
 

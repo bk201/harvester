@@ -18,12 +18,15 @@ var (
 	colorHeading = lipgloss.BrightGreen
 	colorBright  = lipgloss.BrightWhite
 	colorBorder  = lipgloss.BrightBlack
-	colorDim     = lipgloss.BrightBlack
-	colorError   = lipgloss.BrightRed
-	colorOK      = lipgloss.BrightGreen
-	colorWarn    = lipgloss.BrightYellow
-	colorSelBg   = lipgloss.Blue
-	colorSelFg   = lipgloss.BrightWhite
+	// colorDim is secondary text: labels, details, help and key
+	// descriptions. Bright black is hard to read on the console, so it is
+	// normal white; values are bright white.
+	colorDim   = lipgloss.White
+	colorError = lipgloss.BrightRed
+	colorOK    = lipgloss.BrightGreen
+	colorWarn  = lipgloss.BrightYellow
+	colorSelBg = colorAccent
+	colorSelFg = lipgloss.BrightWhite
 
 	// styleBar is the title bar.
 	styleBar = lipgloss.NewStyle().Background(colorAccent).Foreground(colorBright)
@@ -42,11 +45,22 @@ var (
 	styleKey      = lipgloss.NewStyle().Foreground(colorBright)
 	styleBox      = lipgloss.NewStyle().Border(lipgloss.NormalBorder()).BorderForeground(colorBorder)
 	styleLogo     = lipgloss.NewStyle().Foreground(colorAccent)
+	// styleRule is a line, such as the rule after a section heading.
+	styleRule = lipgloss.NewStyle().Foreground(colorBorder)
+	// styleChip is the chosen option of a field without the focus.
+	styleChip = lipgloss.NewStyle().Background(lipgloss.White).Foreground(lipgloss.Black)
+	// The list of pages is on the content's black, set off by the box
+	// border; the current page is a bar in the accent color, like the
+	// title bar.
+	styleSide        = lipgloss.NewStyle().Foreground(lipgloss.White)
+	styleSideDone    = lipgloss.NewStyle().Foreground(colorAccent)
+	styleSideCurrent = lipgloss.NewStyle().Background(colorAccent).Foreground(colorBright)
 
 	// themeStyles are checked by the theme test.
 	themeStyles = []lipgloss.Style{
 		styleBar, styleTitle, styleHeading, styleLabel, styleFocus, styleBright, styleSelected, styleDim,
-		styleError, styleOK, styleWarn, styleKey, styleBox, styleLogo,
+		styleError, styleOK, styleWarn, styleKey, styleBox, styleLogo, styleRule, styleChip,
+		styleSide, styleSideDone, styleSideCurrent,
 	}
 )
 

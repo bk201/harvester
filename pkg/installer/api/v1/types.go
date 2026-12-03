@@ -238,6 +238,9 @@ type WizardField struct {
 	Help string `json:"help,omitempty"`
 	// Placeholder is shown in an empty text field.
 	Placeholder string `json:"placeholder,omitempty"`
+	// Under is the ID of a select field of the same step; the field is
+	// shown under that field's chosen option, as part of it.
+	Under string `json:"under,omitempty"`
 }
 
 // WizardStep is a step of the install wizard.

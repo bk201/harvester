@@ -98,17 +98,20 @@ func (l layout) screen(bar string, pages []pageItem, title, step, content string
 	}
 	body := append([]string{head, ""}, strings.Split(content, "\n")...)
 
+	// The list of pages: each row is one style, so its background fills
+	// the row.
 	var side []string
 	if l.sidebar {
-		side = append(side, "")
+		side = append(side, styleSide.Render(strings.Repeat(" ", sidebarWidth)))
 		for _, p := range pages {
+			name := lipgloss.NewStyle().MaxWidth(sidebarWidth - 3).Render(p.name)
 			switch p.state {
 			case pageDone:
-				side = append(side, " "+styleDim.Render("•")+" "+p.name)
+				side = append(side, styleSideDone.Render(padRight(" • "+name, sidebarWidth)))
 			case pageCurrent:
-				side = append(side, " "+styleHeading.Render("▶ "+p.name))
+				side = append(side, styleSideCurrent.Render(padRight(" ▶ "+name, sidebarWidth)))
 			default:
-				side = append(side, "   "+styleDim.Render(p.name))
+				side = append(side, styleSide.Render(padRight("   "+name, sidebarWidth)))
 			}
 		}
 	}
@@ -127,11 +130,11 @@ func (l layout) screen(bar string, pages []pageItem, title, step, content string
 		}
 		row := " " + padRight(c, l.contentWidth) + " "
 		if l.sidebar {
-			s := ""
+			s := styleSide.Render(strings.Repeat(" ", sidebarWidth))
 			if i < len(side) {
 				s = side[i]
 			}
-			row = padRight(s, sidebarWidth) + border("│") + row
+			row = s + border("│") + row
 		}
 		lines = append(lines, border("│")+row+border("│"))
 	}
