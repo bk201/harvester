@@ -560,7 +560,7 @@ func (m Model) View() tea.View {
 		progress := fmt.Sprintf("%d/%d", m.stepIndex+1, len(m.wizard.Steps))
 		keys := m.form.keys()
 		if m.confirm {
-			keys = []key.Binding{keyBinding("←/→", "choose"), keyBinding("enter", "confirm"), keyBinding("esc", "cancel")}
+			keys = []key.Binding{keyBinding("←/→", "choose"), keyBinding("esc", "cancel"), keyBinding("enter", "confirm")}
 		}
 		content = l.screen(m.titleBar(l), pages, step.Title, progress, body, keys)
 		if m.confirm {

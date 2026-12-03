@@ -168,7 +168,7 @@ func TestSummary(t *testing.T) {
 	assert.Contains(t, wide[0], "Network")
 	assert.Contains(t, wide[0], "Cluster", "a wide screen shows the sections in two columns")
 	keys := newForm(step, nil, 60).keys()
-	assert.Equal(t, "install", keys[0].Help().Desc)
+	assert.Equal(t, "install", keys[len(keys)-1].Help().Desc, "the main action is last")
 }
 
 func TestTheme(t *testing.T) {
@@ -449,5 +449,6 @@ func TestWarnings(t *testing.T) {
 	view := ansiCodes.ReplaceAllString(f.view(20), "")
 	assert.Contains(t, view, "! Only 15GiB RAM detected.")
 	assert.Contains(t, view, "Press Enter to proceed anyway.")
-	assert.Equal(t, "proceed anyway", f.keys()[0].Help().Desc)
+	keys := f.keys()
+	assert.Equal(t, "proceed anyway", keys[len(keys)-1].Help().Desc, "the main action is last")
 }

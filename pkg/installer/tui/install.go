@@ -44,13 +44,13 @@ func (m Model) installView(l layout) (string, string, []key.Binding) {
 	}
 	keys := []key.Binding{keyBinding("l", next)}
 	if install.RebootPending {
-		keys = append([]key.Binding{keyBinding("ctrl+c", "cancel the reboot and open a shell")}, keys...)
+		keys = append(keys, keyBinding("ctrl+c", "cancel the reboot and open a shell"))
 	}
 
 	if m.logView == logFull {
 		logKeys := []key.Binding{keyBinding("↑/↓", "scroll"), keyBinding("l", "hide the log")}
 		if install.RebootPending {
-			logKeys = append([]key.Binding{keyBinding("ctrl+c", "cancel the reboot")}, logKeys...)
+			logKeys = append(logKeys, keyBinding("ctrl+c", "cancel the reboot"))
 		}
 		return "Install log", m.log.View(), logKeys
 	}

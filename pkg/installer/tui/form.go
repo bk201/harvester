@@ -297,11 +297,14 @@ func (f *form) help() string {
 	return strings.Join(parts, " ")
 }
 
-// keys are the key bindings for the focused field, for the key bar.
+// keys are the key bindings for the focused field, for the key bar: the
+// keys of the field first, then Esc, and the main action last, at the end
+// of the line where the eye lands.
 func (f *form) keys() []key.Binding {
-	back := keyBinding("esc", "back")
+	var keys []key.Binding
+	next := keyBinding("enter", "next")
 	if len(f.fields) == 0 {
-		next := keyBinding("enter", "continue")
+		next = keyBinding("enter", "continue")
 		switch {
 		case f.step.ID == confirmStep:
 			next = keyBinding("enter", "install")
@@ -309,23 +312,24 @@ func (f *form) keys() []key.Binding {
 			next = keyBinding("enter", "proceed anyway")
 		}
 		if len(f.step.Summary) > 0 {
-			return []key.Binding{next, keyBinding("↑/↓", "scroll"), back}
+			keys = append(keys, keyBinding("↑/↓", "scroll"))
 		}
-		return []key.Binding{next, back}
+	} else {
+		if f.focus == len(f.fields)-1 {
+			next = keyBinding("enter", "continue")
+		}
+		switch f.fields[f.focus].widget {
+		case widgetRadio, widgetCycle:
+			keys = append(keys, keyBinding("←/→", "change"), keyBinding("↑/↓", "field"))
+		case widgetList:
+			keys = append(keys, keyBinding("↑/↓", "choose"))
+		case widgetChecks:
+			keys = append(keys, keyBinding("space", "select"), keyBinding("↑/↓", "move"))
+		default:
+			keys = append(keys, keyBinding("↑/↓", "field"))
+		}
 	}
-	next := keyBinding("enter", "next")
-	if f.focus == len(f.fields)-1 {
-		next = keyBinding("enter", "continue")
-	}
-	switch f.fields[f.focus].widget {
-	case widgetRadio, widgetCycle:
-		return []key.Binding{keyBinding("←/→", "change"), keyBinding("↑/↓", "field"), next, back}
-	case widgetList:
-		return []key.Binding{keyBinding("↑/↓", "choose"), next, back}
-	case widgetChecks:
-		return []key.Binding{keyBinding("space", "select"), keyBinding("↑/↓", "move"), next, back}
-	}
-	return []key.Binding{keyBinding("↑/↓", "field"), next, back}
+	return append(keys, keyBinding("esc", "back"), next)
 }
 
 // view renders the step in height lines at most, scrolled so the focused

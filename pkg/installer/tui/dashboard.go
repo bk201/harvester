@@ -70,7 +70,7 @@ func (m Model) dashboardView() string {
 		if m.unlockErr != "" {
 			panel = append(panel, row("", styleError.Render("! "+m.unlockErr)))
 		}
-		keys = []key.Binding{keyBinding("enter", "unlock"), keyBinding("esc", "back")}
+		keys = []key.Binding{keyBinding("esc", "back"), keyBinding("enter", "unlock")}
 	}
 
 	var body []string
