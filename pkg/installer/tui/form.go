@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -570,49 +571,136 @@ func (field *formField) valueLines(focused bool, width int) ([]string, int) {
 		if focused {
 			return []string{styleBright.Render("← ") + styleSelected.Render(" "+text+" ") + styleBright.Render(" →")}, 1
 		}
-		return []string{text}, 1
+		// Lined up with the padded options of the other widgets.
+		return []string{" " + text}, 1
 	case widgetList, widgetChecks:
 		if len(opts) == 0 {
 			return []string{styleDim.Render("(none)")}, 1
 		}
-		textWidth := 0
-		for _, o := range opts {
-			textWidth = max(textWidth, lipgloss.Width(o.Text))
-		}
-		var lines []string
-		after := 0
-		for i, o := range opts {
-			cell := " " + o.Text + strings.Repeat(" ", textWidth-lipgloss.Width(o.Text)) + " "
-			var line string
-			if field.widget == widgetList {
-				line = cell
-				if i == field.choice {
-					line = chip(cell, focused)
-				}
-			} else {
-				mark := "[ ]"
-				if field.checked[o.Value] {
-					mark = "[x]"
-				}
-				line = mark + cell
-				if focused && i == field.cursor {
-					line = styleSelected.Render(mark + cell)
-				}
-			}
-			if o.Detail != "" {
-				line += " " + styleDim.Render(o.Detail)
-			}
-			lines = append(lines, lipgloss.NewStyle().MaxWidth(width).Render(line))
-			if i == field.choice {
-				after = len(lines)
-			}
-		}
-		if field.widget == widgetChecks {
-			after = len(lines)
-		}
-		return lines, after
+		return field.listLines(focused, width)
 	}
 	return []string{field.input.View()}, 1
+}
+
+// listRows is the most options a list shows at a time.
+const listRows = 8
+
+// listLines renders a list or check boxes. A list longer than listRows
+// shows a window around the current option when it has the focus, and
+// only its chosen (or checked) options when it does not, so long lists
+// such as twenty disks keep the page short.
+func (field *formField) listLines(focused bool, width int) ([]string, int) {
+	opts := field.def.Options
+	current := field.choice
+	if field.widget == widgetChecks {
+		current = field.cursor
+	}
+	textWidth := 0
+	for _, o := range opts {
+		textWidth = max(textWidth, lipgloss.Width(o.Text))
+	}
+	details := alignColumns(opts)
+
+	row := func(i int) string {
+		o := opts[i]
+		cell := " " + o.Text + strings.Repeat(" ", textWidth-lipgloss.Width(o.Text)) + " "
+		var line string
+		if field.widget == widgetList {
+			line = cell
+			if i == field.choice {
+				line = chip(cell, focused)
+			}
+		} else {
+			mark := "[ ]"
+			if field.checked[o.Value] {
+				mark = "[x]"
+			}
+			line = mark + cell
+			if focused && i == field.cursor {
+				line = styleSelected.Render(mark + cell)
+			}
+		}
+		if details[i] != "" {
+			line += " " + styleDim.Render(details[i])
+		}
+		return lipgloss.NewStyle().MaxWidth(width).Render(line)
+	}
+
+	// The options to show.
+	shown := make([]int, 0, len(opts))
+	more := func(n int, arrow string) string {
+		return styleDim.Render(fmt.Sprintf(" %s %d more", arrow, n))
+	}
+	var lines []string
+	switch {
+	case len(opts) <= listRows:
+		for i := range opts {
+			shown = append(shown, i)
+		}
+	case focused:
+		start := min(max(0, current-listRows/2), len(opts)-listRows)
+		for i := start; i < start+listRows; i++ {
+			shown = append(shown, i)
+		}
+		if start > 0 {
+			lines = append(lines, more(start, "↑"))
+		}
+	default:
+		for i := range opts {
+			if (field.widget == widgetList && i == field.choice) || (field.widget == widgetChecks && field.checked[opts[i].Value]) {
+				shown = append(shown, i)
+			}
+		}
+		if len(shown) == 0 {
+			lines = append(lines, styleDim.Render(fmt.Sprintf(" (none of %d)", len(opts))))
+		}
+	}
+
+	after := 0
+	for _, i := range shown {
+		lines = append(lines, row(i))
+		if i == field.choice {
+			after = len(lines)
+		}
+	}
+	if focused && len(opts) > listRows {
+		if end := shown[len(shown)-1] + 1; end < len(opts) {
+			lines = append(lines, more(len(opts)-end, "↓"))
+		}
+	}
+	if field.widget == widgetChecks || after == 0 {
+		after = len(lines)
+	}
+	return lines, after
+}
+
+// alignColumns lines up the columns of the options' details, which the
+// server separates with two spaces.
+func alignColumns(opts []v1.WizardOption) []string {
+	cells := make([][]string, len(opts))
+	var widths []int
+	for i, o := range opts {
+		if o.Detail == "" {
+			continue
+		}
+		cells[i] = strings.Split(o.Detail, "  ")
+		for c, cell := range cells[i] {
+			if c == len(widths) {
+				widths = append(widths, 0)
+			}
+			widths[c] = max(widths[c], lipgloss.Width(cell))
+		}
+	}
+	out := make([]string, len(opts))
+	for i, row := range cells {
+		for c, cell := range row {
+			if c < len(row)-1 {
+				cell += strings.Repeat(" ", widths[c]-lipgloss.Width(cell)+2)
+			}
+			out[i] += cell
+		}
+	}
+	return out
 }
 
 // summaryLines renders summary sections, in two columns when the width

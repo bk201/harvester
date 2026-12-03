@@ -452,3 +452,29 @@ func TestWarnings(t *testing.T) {
 	keys := f.keys()
 	assert.Equal(t, "proceed anyway", keys[len(keys)-1].Help().Desc, "the main action is last")
 }
+
+func TestLongList(t *testing.T) {
+	var opts []v1.WizardOption
+	for i := 0; i < 20; i++ {
+		size := "1.8T"
+		if i == 0 {
+			size = "447.1G"
+		}
+		opts = append(opts, v1.WizardOption{Value: fmt.Sprintf("d%02d", i), Text: fmt.Sprintf("disk%02d", i), Detail: size + "  MODEL"})
+	}
+	f := newForm(v1.WizardStep{Fields: []v1.WizardField{
+		{ID: "disk", Label: "Disk", Kind: v1.FieldSelect, Value: "d17", Options: opts},
+		{ID: "other", Label: "Other", Kind: v1.FieldText},
+	}}, nil, 70)
+
+	view := ansiCodes.ReplaceAllString(f.view(30), "")
+	assert.Contains(t, view, "disk17", "the chosen option shows")
+	assert.Contains(t, view, "↑ 12 more")
+	assert.NotContains(t, view, "disk05", "a long list shows a window")
+	assert.Contains(t, view, "disk17  1.8T    MODEL", "details are lined up in columns")
+
+	f.focusField("other")
+	lines := strings.Split(ansiCodes.ReplaceAllString(f.view(30), ""), "\n")
+	assert.Len(t, slices.DeleteFunc(lines, func(l string) bool { return !strings.Contains(l, "disk") }), 1,
+		"a long list without the focus shows only its choice")
+}
