@@ -8,6 +8,7 @@ import (
 
 	v1 "github.com/harvester/harvester/pkg/installer/api/v1"
 	"github.com/harvester/harvester/pkg/installer/config"
+	"github.com/harvester/harvester/pkg/installer/host"
 	"github.com/harvester/harvester/pkg/installer/util"
 )
 
@@ -43,7 +44,7 @@ func (s *disksStep) describe(cfg *config.HarvesterConfig, _ *State) (*v1.WizardS
 			desc.Fields = append(desc.Fields, v1.WizardField{ID: string(field), Label: "Installation disk", Kind: v1.FieldSelect,
 				Value: install.Device, Options: options, Preview: true})
 		case DiskFieldSkipLonghornDefaultDisk:
-			desc.Fields = append(desc.Fields, v1.WizardField{ID: string(field), Label: "Longhorn default disk", Kind: v1.FieldSelect,
+			desc.Fields = append(desc.Fields, v1.WizardField{ID: string(field), Label: "Longhorn disk", Kind: v1.FieldSelect,
 				Value: strconv.FormatBool(install.SkipLonghornDefaultDisk), Preview: true, Options: []v1.WizardOption{
 					{Value: "false", Text: "Create default disk"},
 					{Value: "true", Text: "Skip default disk"},
@@ -52,7 +53,7 @@ func (s *disksStep) describe(cfg *config.HarvesterConfig, _ *State) (*v1.WizardS
 			dataOptions := slices.Clone(options)
 			for i := range dataOptions {
 				if dataOptions[i].Value == install.Device {
-					dataOptions[i].Text = fmt.Sprintf("Use the installation disk (%s)", dataOptions[i].Text)
+					dataOptions[i].Text += " (installation disk)"
 				}
 			}
 			desc.Fields = append(desc.Fields, v1.WizardField{ID: string(field), Label: "Data disk", Kind: v1.FieldSelect,
@@ -138,7 +139,7 @@ func (s *disksStep) diskOptions() ([]v1.WizardOption, error) {
 	}
 	options := make([]v1.WizardOption, 0, len(all))
 	for _, d := range all {
-		options = append(options, v1.WizardOption{Value: d.Path, Text: d.Text, Detail: d.Model})
+		options = append(options, diskOption(d))
 	}
 	return options, nil
 }
@@ -292,4 +293,15 @@ func RequiresPersistentSizeValidation(install config.Install) bool {
 // confirming the installation disk completes the disk step.
 func DiskSelectionCompleteAfterInstallationDiskConfirmation(install config.Install) bool {
 	return install.Role == config.RoleWitness || install.SkipLonghornDefaultDisk
+}
+
+// diskOption is a disk as a choice: its name, with its size and model as
+// the detail.
+func diskOption(d host.Disk) v1.WizardOption {
+	name, size, _ := strings.Cut(d.Text, " ")
+	detail := size
+	if d.Model != "" {
+		detail += "  " + d.Model
+	}
+	return v1.WizardOption{Value: d.Path, Text: name, Detail: detail}
 }

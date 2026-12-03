@@ -73,7 +73,7 @@ func (s *networkStep) describe(cfg *config.HarvesterConfig, _ *State) (*v1.Wizar
 			Help: "Select one or more NICs; more than one NIC forms a bond."},
 		{ID: "vlanId", Label: "VLAN ID", Kind: v1.FieldText, Value: vlan, Placeholder: "none", Help: "1-4094, or empty for no VLAN."},
 		{ID: "bondMode", Label: "Bond mode", Kind: v1.FieldSelect, Value: bondMode, Options: bondOptions},
-		{ID: "method", Label: "IPv4 Method", Kind: v1.FieldSelect, Value: method, Preview: true, Options: []v1.WizardOption{
+		{ID: "method", Label: "IPv4 method", Kind: v1.FieldSelect, Value: method, Preview: true, Options: []v1.WizardOption{
 			{Value: config.NetworkMethodDHCP, Text: "Automatic (DHCP)"},
 			{Value: config.NetworkMethodStatic, Text: "Static"},
 		}},

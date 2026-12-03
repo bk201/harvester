@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	v1 "github.com/harvester/harvester/pkg/installer/api/v1"
 	"github.com/harvester/harvester/pkg/installer/config"
 )
 
@@ -247,7 +248,7 @@ func TestDisks(t *testing.T) {
 	ids := fieldIDs(step)
 	assert.Equal(t, []string{"installationDisk", "skipLonghornDefaultDisk", "dataDisk", "persistentSize"}, ids)
 	assert.Equal(t, "/dev/vda", step.Fields[0].Value, "the first disk is the default")
-	assert.Equal(t, "Use the installation disk (vda 500G)", step.Fields[2].Options[0].Text)
+	assert.Equal(t, v1.WizardOption{Value: "/dev/vda", Text: "vda (installation disk)", Detail: "500G"}, step.Fields[2].Options[0])
 	assert.Equal(t, "150Gi", step.Fields[3].Value)
 
 	preview, err := previewPart(w, cfg, st, StepDisks, map[string]string{"installationDisk": "/dev/vda", "skipLonghornDefaultDisk": "true"})
