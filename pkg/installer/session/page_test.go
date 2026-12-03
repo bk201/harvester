@@ -118,15 +118,30 @@ func TestClusterPage(t *testing.T) {
 	assert.Equal(t, []string{"serverUrl", "token"}, fieldIDs(page), "a joining node asks for the cluster to join")
 }
 
-func TestSSHPage(t *testing.T) {
+// services adds the other values of the services page: NTP servers that
+// answer, no proxy and no remote config.
+func services(values map[string]string) map[string]string {
+	values["ntpServers"] = "ntp.example.com"
+	return values
+}
+
+func TestServicesPage(t *testing.T) {
+	w := NewWizard((&fakeHost{}).deps())
+	page, err := w.Step(newCreateConfig(), &State{}, StepServices)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ntpServers", "proxy", "sshKeyUrl", "sftp", "passwordAuth", "configUrl"}, fieldIDs(page))
+	assert.Equal(t, "SSH", page.Fields[2].Section, "the SSH settings are a section of the services page")
+}
+
+func TestServicesPageSSH(t *testing.T) {
 	w := NewWizard((&fakeHost{}).deps())
 	cfg := newCreateConfig()
 	st := &State{}
 
-	errs, _ := submitPage(t, w, cfg, st, StepSSH, map[string]string{"sshKeyUrl": "", "sftp": "false", "passwordAuth": "false"})
+	errs, _ := submitPage(t, w, cfg, st, StepServices, services(map[string]string{"sshKeyUrl": "", "sftp": "false", "passwordAuth": "false"}))
 	assert.Contains(t, errs["passwordAuth"], "only be disabled with SSH keys")
 
-	errs, async := submitPage(t, w, cfg, st, StepSSH, map[string]string{"sshKeyUrl": "https://example.com/keys", "sftp": "true", "passwordAuth": "false"})
+	errs, async := submitPage(t, w, cfg, st, StepServices, services(map[string]string{"sshKeyUrl": "https://example.com/keys", "sftp": "true", "passwordAuth": "false"}))
 	require.Nil(t, errs)
 	assert.True(t, async, "fetching the keys runs in the background")
 	assert.Equal(t, []string{"ssh-ed25519 AAAA test"}, cfg.SSHAuthorizedKeys)

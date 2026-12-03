@@ -53,7 +53,6 @@ type previewer interface {
 const (
 	StepCluster  = "cluster"
 	StepServices = "services"
-	StepSSH      = "ssh"
 )
 
 // Wizard is the install wizard: which pages apply, their fields and how
@@ -124,11 +123,9 @@ func NewWizard(deps WizardDeps) *Wizard {
 		{id: StepServices, name: "Services", title: "Services", parts: []part{
 			{name: "NTP", step: p[StepNTP]},
 			{name: "Proxy", section: "HTTP proxy", step: p[StepProxy]},
+			{name: "SSH keys", section: "SSH", step: p[StepSSHKeys]},
+			{name: "SSH server", step: p[StepSSHD]},
 			{name: "Config URL", section: "Remote configuration", step: p[StepConfigURL]},
-		}},
-		{id: StepSSH, name: "SSH", title: "SSH access", parts: []part{
-			{name: "SSH keys", step: p[StepSSHKeys]},
-			{name: "SSH server", section: "SSH server", step: p[StepSSHD]},
 		}},
 		{id: StepConfirm, name: "Summary", title: "Summary", parts: []part{{step: p[StepConfirm]}}},
 	}
@@ -152,7 +149,7 @@ func (w *Wizard) Steps(cfg *config.HarvesterConfig, st *State) []string {
 			return append(steps, StepConfirm)
 		}
 	}
-	return append(steps, StepNetwork, StepCluster, StepServices, StepSSH, StepConfirm)
+	return append(steps, StepNetwork, StepCluster, StepServices, StepConfirm)
 }
 
 // Next returns the step after the given one, or "" after the last.

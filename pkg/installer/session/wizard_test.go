@@ -89,12 +89,12 @@ func TestSteps(t *testing.T) {
 			name:  "create with preflight warnings",
 			mode:  config.ModeCreate,
 			state: State{PreflightWarnings: []string{"low memory"}},
-			want:  []string{StepPreflight, StepMode, StepPassword, StepDisks, StepNetwork, StepCluster, StepServices, StepSSH, StepConfirm},
+			want:  []string{StepPreflight, StepMode, StepPassword, StepDisks, StepNetwork, StepCluster, StepServices, StepConfirm},
 		},
 		{
 			name: "join",
 			mode: config.ModeJoin,
-			want: []string{StepMode, StepPassword, StepDisks, StepNetwork, StepCluster, StepServices, StepSSH, StepConfirm},
+			want: []string{StepMode, StepPassword, StepDisks, StepNetwork, StepCluster, StepServices, StepConfirm},
 		},
 		{
 			name:  "install binaries only",
@@ -106,7 +106,7 @@ func TestSteps(t *testing.T) {
 			name:  "already installed skips the password and disks, and the preflight checks",
 			mode:  config.ModeCreate,
 			state: State{AlreadyInstalled: true, PreflightWarnings: []string{"low memory"}},
-			want:  []string{StepMode, StepNetwork, StepCluster, StepServices, StepSSH, StepConfirm},
+			want:  []string{StepMode, StepNetwork, StepCluster, StepServices, StepConfirm},
 		},
 	}
 	for _, tc := range testCases {
