@@ -9,6 +9,7 @@ import (
 	"time"
 
 	v1 "github.com/harvester/harvester/pkg/installer/api/v1"
+	"github.com/sirupsen/logrus"
 )
 
 // leaseTTL is how long a lease lasts without renewal.
@@ -39,6 +40,16 @@ func (s *Server) postLease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Takeover {
+		lease, err := s.takeLease(req.Holder)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, lease)
+		return
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current := s.activeLease()
@@ -56,6 +67,7 @@ func (s *Server) postLease(w http.ResponseWriter, r *http.Request) {
 		}
 		s.lease = &lease{holder: req.Holder, token: token, expires: s.deps.Now().Add(leaseTTL)}
 		current = s.lease
+		s.publishLeaseLocked()
 	}
 	writeJSON(w, http.StatusOK, v1.Lease{Holder: current.holder, Token: current.token, ExpiresAt: current.expires})
 }
@@ -65,8 +77,40 @@ func (s *Server) deleteLease(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	if current := s.activeLease(); current != nil && r.Header.Get(v1.LeaseHeader) == current.token {
 		s.lease = nil
+		s.publishLeaseLocked()
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// takeLease gives the lease to the holder, taking it from the client that
+// held it.
+func (s *Server) takeLease(holder string) (v1.Lease, error) {
+	token, err := newToken()
+	if err != nil {
+		return v1.Lease{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if current := s.activeLease(); current != nil && current.holder != holder {
+		logrus.Infof("lease: %s takes control from %s", holder, current.holder)
+	}
+	s.lease = &lease{holder: holder, token: token, expires: s.deps.Now().Add(leaseTTL)}
+	s.publishLeaseLocked()
+	return v1.Lease{Holder: holder, Token: token, ExpiresAt: s.lease.expires}, nil
+}
+
+// publishLeaseLocked tells clients who holds the lease, without the token.
+func (s *Server) publishLeaseLocked() {
+	var lease v1.Lease
+	if s.lease != nil {
+		lease = v1.Lease{Holder: s.lease.holder, ExpiresAt: s.lease.expires}
+	}
+	s.events.publish(v1.Event{Type: v1.EventLease, Lease: &lease})
+}
+
+// getSessionEvents streams who holds the lease.
+func (s *Server) getSessionEvents(w http.ResponseWriter, r *http.Request) {
+	s.serveEvents(w, r, eventTypes(v1.EventLease))
 }
 
 // requireLease only lets the lease holder call next.

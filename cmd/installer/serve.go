@@ -30,16 +30,21 @@ func serveCommand() *cli.Command {
 				Value: engine.LogFilePath,
 				Usage: "Log file",
 			},
+			&cli.IntFlag{
+				Name:  "web-port",
+				Value: 443,
+				Usage: "Port of the web installer, which the console starts",
+			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			return serve(ctx, cmd.String("socket"), cmd.String("log-file"))
+			return serve(ctx, cmd.String("socket"), cmd.String("log-file"), int(cmd.Int("web-port")))
 		},
 	}
 }
 
 // serve decides the mode as the console does, starts an automatic install
 // if the boot config asks for one, and serves the API until it is stopped.
-func serve(ctx context.Context, socket, logFile string) error {
+func serve(ctx context.Context, socket, logFile string, webPort int) error {
 	if err := initServerLogs(logFile); err != nil {
 		return err
 	}
@@ -60,7 +65,9 @@ func serve(ctx context.Context, socket, logFile string) error {
 		}
 	}
 
-	srv := server.New(cfg, mode, state, server.DefaultDeps())
+	deps := server.DefaultDeps()
+	deps.WebPort = webPort
+	srv := server.New(cfg, mode, state, deps)
 	l, err := server.ListenUnix(socket)
 	if err != nil {
 		return err

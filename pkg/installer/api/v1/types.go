@@ -39,6 +39,9 @@ type System struct {
 type LeaseRequest struct {
 	Holder string `json:"holder"`
 	Token  string `json:"token,omitempty"`
+	// Takeover takes the lease from its holder, for example to take control
+	// back from a browser.
+	Takeover bool `json:"takeover,omitempty"`
 }
 
 // Lease is the controller lease. Only its holder may change the session.
@@ -46,6 +49,28 @@ type Lease struct {
 	Holder    string    `json:"holder"`
 	Token     string    `json:"token,omitempty"`
 	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+// Remote is the state of the web installer, which serves the installer to
+// browsers over HTTPS. Only the local socket sees it, as it holds the
+// sign-in code.
+type Remote struct {
+	Enabled bool `json:"enabled"`
+	// URLs are where browsers reach the web installer.
+	URLs []string `json:"urls,omitempty"`
+	// Code signs a browser in.
+	Code string `json:"code,omitempty"`
+	// Fingerprint is the SHA-256 fingerprint of the self-signed
+	// certificate, to compare with the one the browser shows.
+	Fingerprint string `json:"fingerprint,omitempty"`
+	// Client is the address of the last browser that signed in.
+	Client string     `json:"client,omitempty"`
+	Since  *time.Time `json:"since,omitempty"`
+}
+
+// SignInRequest signs a browser in to the web installer.
+type SignInRequest struct {
+	Code string `json:"code"`
 }
 
 // PreflightAck accepts or rejects the preflight warnings.
@@ -181,6 +206,8 @@ const (
 	EventInstall   = "install"
 	EventOperation = "operation"
 	EventDashboard = "dashboard"
+	// EventLease tells who holds the lease; it never carries the token.
+	EventLease = "lease"
 )
 
 // Event is an entry of an event stream. ID increases by one for each event
@@ -193,6 +220,7 @@ type Event struct {
 	Install   *InstallStatus `json:"install,omitempty"`
 	Operation *Operation     `json:"operation,omitempty"`
 	Dashboard *Dashboard     `json:"dashboard,omitempty"`
+	Lease     *Lease         `json:"lease,omitempty"`
 }
 
 // Error is the body of an error response.

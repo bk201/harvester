@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -45,6 +46,13 @@ type Deps struct {
 	Now            func() time.Time
 	// Wizard are the host operations of the install wizard.
 	Wizard session.WizardDeps
+	// Addresses are the addresses the web installer can be reached at.
+	Addresses func() ([]net.IP, error)
+	// WebPort is the port of the web installer.
+	WebPort int
+	// WebAssets are the files of the web client; nil when it is not built
+	// in.
+	WebAssets fs.FS
 }
 
 // DefaultDeps returns the Deps that act on the live system.
@@ -81,8 +89,10 @@ func DefaultDeps() Deps {
 		Reboot: func() error {
 			return exec.Command("systemctl", "reboot").Run()
 		},
-		Now:    time.Now,
-		Wizard: session.DefaultWizardDeps(),
+		Now:       time.Now,
+		Wizard:    session.DefaultWizardDeps(),
+		Addresses: host.Addresses,
+		WebPort:   443,
 	}
 }
 
@@ -106,6 +116,10 @@ type Server struct {
 
 	wizard *session.Wizard
 	events *broker
+
+	// remote is the web installer, and runCtx the context of Run.
+	remote remote
+	runCtx context.Context
 }
 
 // New returns a server for the config, mode and state decided at
@@ -130,13 +144,25 @@ func (s *Server) SetAuthenticator(a Authenticator) {
 	s.auth = a
 }
 
-// Handler returns the HTTP handler of the API.
+// Handler returns the HTTP handler of the local socket: the API, and the
+// control of the web installer.
 func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/remote", s.getRemote)
+	mux.HandleFunc("POST /v1/remote", s.postRemote)
+	mux.HandleFunc("DELETE /v1/remote", s.deleteRemote)
+	mux.Handle("/", s.apiMux())
+	return s.logRequests(s.authenticate(mux))
+}
+
+// apiMux serves the API that every client uses.
+func (s *Server) apiMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/system", s.getSystem)
 	mux.HandleFunc("POST /v1/system/reboot", s.requireLease(s.reboot))
 	mux.HandleFunc("POST /v1/session/lease", s.postLease)
 	mux.HandleFunc("DELETE /v1/session/lease", s.deleteLease)
+	mux.HandleFunc("GET /v1/session/events", s.getSessionEvents)
 	mux.HandleFunc("POST /v1/preflight/ack", s.requireLease(s.postPreflightAck))
 	mux.HandleFunc("GET /v1/config", s.getConfig)
 	mux.HandleFunc("PATCH /v1/config", s.requireLease(s.patchConfig))
@@ -158,12 +184,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/wizard", s.getWizard)
 	mux.HandleFunc("GET /v1/wizard/steps/{step}", s.getWizardStep)
 	mux.HandleFunc("POST /v1/wizard/steps/{step}", s.requireLease(s.postWizardStep))
-	return s.logRequests(s.authenticate(mux))
+	return mux
 }
 
 // Run serves on l until ctx is done. On an installed node it also
 // refreshes the dashboard every 30 seconds.
 func (s *Server) Run(ctx context.Context, l net.Listener) error {
+	s.runCtx = ctx
 	if s.mode == session.ModeDashboard {
 		go s.pollDashboard(ctx, dashboardInterval)
 	}
@@ -176,6 +203,7 @@ func (s *Server) Run(ctx context.Context, l net.Listener) error {
 	}
 	go func() {
 		<-ctx.Done()
+		s.DisableRemote()
 		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
