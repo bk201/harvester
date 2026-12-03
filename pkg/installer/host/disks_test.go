@@ -931,10 +931,22 @@ func TestParseDisks(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			all, installed, err := ParseDisks([]byte(tc.lsblk))
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantAll, all)
-			assert.Equal(t, tc.wantInstalled, installed)
+			assert.Equal(t, tc.wantAll, brief(all))
+			assert.Equal(t, tc.wantInstalled, brief(installed))
 		})
 	}
+}
+
+// brief keeps the path and the text of disks, which the fixtures check.
+func brief(disks []Disk) []Disk {
+	if disks == nil {
+		return nil
+	}
+	out := make([]Disk, 0, len(disks))
+	for _, d := range disks {
+		out = append(out, Disk{Path: d.Path, Text: d.Text})
+	}
+	return out
 }
 
 func TestParseDisksInvalidJSON(t *testing.T) {
@@ -942,14 +954,23 @@ func TestParseDisksInvalidJSON(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestParseDisksModel(t *testing.T) {
+func TestParseDisksDetails(t *testing.T) {
 	all, _, err := ParseDisks([]byte(`{"blockdevices": [
-		{"name": "vda", "size": "500G", "type": "disk", "wwn": null, "serial": null, "model": null},
-		{"name": "sda", "size": "1.8T", "type": "disk", "wwn": "0x5000c500a1b2c3d4", "serial": "ZA1", "model": "ST2000NM0055-1V4 "}
+		{"name": "vda", "size": "500G", "type": "disk", "wwn": null, "serial": null, "model": null, "tran": null, "rota": true},
+		{"name": "nvme0n1", "size": "1.8T", "type": "disk", "serial": "S5GXNX0", "model": "Samsung SSD 980", "tran": "nvme", "rota": false},
+		{"name": "sda", "size": "1.8T", "type": "disk", "wwn": "0x5000c500a1b2c3d4", "serial": "ZA1", "model": "ST2000NM0055-1V4 ", "tran": "sata", "rota": "1",
+		 "children": [{"name": "sda1", "type": "part", "label": "COS_OEM"}, {"name": "sda2", "type": "part"}]}
 	]}`))
 	require.NoError(t, err)
 	assert.Equal(t, []Disk{
-		{Path: "/dev/sda", Text: "sda 1.8T", Model: "ST2000NM0055-1V4"},
-		{Path: "/dev/vda", Text: "vda 500G"},
+		{Path: "/dev/nvme0n1", Text: "nvme0n1 1.8T", Model: "Samsung SSD 980", Serial: "S5GXNX0", Transport: "nvme"},
+		{Path: "/dev/sda", Text: "sda 1.8T", Model: "ST2000NM0055-1V4", Serial: "ZA1", Transport: "sata", Rotational: true,
+			Partitions: []string{"COS_OEM", "sda2"}, HasHarvester: true},
+		{Path: "/dev/vda", Text: "vda 500G", Rotational: true},
 	}, all)
+	kinds := make([]string, 0, len(all))
+	for _, d := range all {
+		kinds = append(kinds, d.Kind())
+	}
+	assert.Equal(t, []string{"NVMe", "HDD", ""}, kinds, "a virtual disk has no kind")
 }

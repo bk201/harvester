@@ -23,6 +23,34 @@ type Disk struct {
 	Text string
 	// Model is the disk model, if the disk reports one.
 	Model string
+	// Serial is the serial number, if the disk reports one.
+	Serial string
+	// Transport is how the disk is attached, for example sata, nvme or
+	// usb; empty for virtual disks.
+	Transport string
+	// Rotational is true for spinning disks.
+	Rotational bool
+	// Partitions are the labels (or names) of the disk's partitions.
+	Partitions []string
+	// HasHarvester is true when the disk holds a Harvester installation.
+	HasHarvester bool
+}
+
+// Kind is SSD, HDD or NVMe, from how the disk is attached and whether it
+// spins; empty when unknown.
+func (d Disk) Kind() string {
+	switch {
+	case d.Transport == "nvme":
+		return "NVMe"
+	case d.Transport == "" || d.Transport == "virtio":
+		// Virtual disks report no transport or virtio, and their
+		// rotational flag means nothing; do not guess.
+		return ""
+	case d.Rotational:
+		return "HDD"
+	default:
+		return "SSD"
+	}
 }
 
 // internal objects to parse lsblk output
@@ -38,13 +66,29 @@ type Device struct {
 	Serial   string   `json:"serial,omitempty"`
 	Label    string   `json:"label,omitempty"`
 	Model    string   `json:"model,omitempty"`
+	Tran     string   `json:"tran,omitempty"`
+	Rota     flexBool `json:"rota,omitempty"`
 	Children []Device `json:"children,omitempty"`
+}
+
+// flexBool reads a boolean that lsblk prints as true/false, or as "0"/"1"
+// in older versions.
+type flexBool bool
+
+func (b *flexBool) UnmarshalJSON(data []byte) error {
+	switch strings.Trim(string(data), `"`) {
+	case "true", "1":
+		*b = true
+	default:
+		*b = false
+	}
+	return nil
 }
 
 // ListDisks returns the unique disks of the host and the ones that hold a
 // Harvester installation, each sorted by name.
 func ListDisks() (all, installed []Disk, err error) {
-	output, err := RunCommand(exec.Command("/bin/sh", "-c", `lsblk -J -o NAME,SIZE,TYPE,WWN,SERIAL,LABEL,MODEL`))
+	output, err := RunCommand(exec.Command("/bin/sh", "-c", `lsblk -J -o NAME,SIZE,TYPE,WWN,SERIAL,LABEL,MODEL,TRAN,ROTA`))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -52,7 +96,7 @@ func ListDisks() (all, installed []Disk, err error) {
 }
 
 // ParseDisks parses the JSON output of
-// `lsblk -J -o NAME,SIZE,TYPE,WWN,SERIAL,LABEL,MODEL` like ListDisks.
+// `lsblk -J -o NAME,SIZE,TYPE,WWN,SERIAL,LABEL,MODEL,TRAN,ROTA` like ListDisks.
 func ParseDisks(lsblkJSON []byte) (all, installed []Disk, err error) {
 	resultMap, err := filterUniqueDisks(lsblkJSON)
 	if err != nil {
@@ -61,12 +105,17 @@ func ParseDisks(lsblkJSON []byte) (all, installed []Disk, err error) {
 
 	for _, device := range resultMap {
 		disk := Disk{
-			Path:  "/dev/" + device.Name,
-			Text:  fmt.Sprintf("%s %s", device.Name, device.Size),
-			Model: strings.TrimSpace(device.Model),
+			Path:         "/dev/" + device.Name,
+			Text:         fmt.Sprintf("%s %s", device.Name, device.Size),
+			Model:        strings.TrimSpace(device.Model),
+			Serial:       strings.TrimSpace(device.Serial),
+			Transport:    device.Tran,
+			Rotational:   bool(device.Rota),
+			Partitions:   partitions(device),
+			HasHarvester: deviceContainsCOSPartition(device),
 		}
 		all = append(all, disk)
-		if deviceContainsCOSPartition(device) {
+		if disk.HasHarvester {
 			installed = append(installed, disk)
 		}
 	}
@@ -122,6 +171,25 @@ func filterUniqueDisks(output []byte) (map[string]Device, error) {
 		resultMap[v.Name] = v
 	}
 	return resultMap, nil
+}
+
+// partitions returns the labels, or else the names, of the partitions of
+// a disk, also when they are under a multipath device.
+func partitions(disk Device) []string {
+	var parts []string
+	for _, child := range disk.Children {
+		switch child.DiskType {
+		case MpathType:
+			return partitions(child)
+		case PartitionType:
+			name := child.Label
+			if name == "" {
+				name = child.Name
+			}
+			parts = append(parts, name)
+		}
+	}
+	return parts
 }
 
 func deviceContainsCOSPartition(disk Device) bool {

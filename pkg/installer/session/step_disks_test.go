@@ -8,6 +8,7 @@ import (
 
 	v1 "github.com/harvester/harvester/pkg/installer/api/v1"
 	"github.com/harvester/harvester/pkg/installer/config"
+	"github.com/harvester/harvester/pkg/installer/host"
 )
 
 func TestDiskPageState(t *testing.T) {
@@ -248,7 +249,8 @@ func TestDisks(t *testing.T) {
 	ids := fieldIDs(step)
 	assert.Equal(t, []string{"installationDisk", "skipLonghornDefaultDisk", "dataDisk", "persistentSize"}, ids)
 	assert.Equal(t, "/dev/vda", step.Fields[0].Value, "the first disk is the default")
-	assert.Equal(t, v1.WizardOption{Value: "/dev/vda", Text: "vda (installation disk)", Detail: "500G"}, step.Fields[2].Options[0])
+	assert.Equal(t, "vda (system disk)", step.Fields[2].Options[0].Text)
+	assert.Equal(t, "500G    ", step.Fields[2].Options[0].Detail, "size, kind and model columns")
 	assert.Equal(t, "150Gi", step.Fields[3].Value)
 
 	preview, err := previewPart(w, cfg, st, StepDisks, map[string]string{"installationDisk": "/dev/vda", "skipLonghornDefaultDisk": "true"})
@@ -262,4 +264,17 @@ func TestDisks(t *testing.T) {
 	require.Nil(t, submit(t, w, cfg, st, StepDisks, map[string]string{"installationDisk": "/dev/vda", "dataDisk": "/dev/vdb"}))
 	assert.Equal(t, "/dev/vdb", cfg.Install.DataDisk)
 	assert.Empty(t, cfg.Install.PersistentPartitionSize, "a separate data disk has no persistent size field")
+}
+
+func TestDiskDescription(t *testing.T) {
+	assert.Equal(t, "ST2000NM0055-1V4, serial ZA1, SATA, 2 partitions: COS_OEM, sda2, holds an earlier Harvester installation.",
+		diskDescription(host.Disk{Model: "ST2000NM0055-1V4", Serial: "ZA1", Transport: "sata", Partitions: []string{"COS_OEM", "sda2"}, HasHarvester: true}))
+	assert.Equal(t, "no partitions.", diskDescription(host.Disk{}))
+	assert.Equal(t, "6 partitions: a, b, c, d and 2 more.",
+		diskDescription(host.Disk{Partitions: []string{"a", "b", "c", "d", "e", "f"}}), "long partition lists are cut")
+	assert.Equal(t, "virtual disk (virtio), no partitions.", diskDescription(host.Disk{Transport: "virtio", Rotational: true}))
+	assert.Empty(t, host.Disk{Transport: "virtio", Rotational: true}.Kind(), "a virtio disk is neither SSD nor HDD")
+	o := diskOption(host.Disk{Path: "/dev/nvme0n1", Text: "nvme0n1 1.8T", Model: "Samsung SSD 980", Transport: "nvme"})
+	assert.Equal(t, v1.WizardOption{Value: "/dev/nvme0n1", Text: "nvme0n1", Detail: "1.8T  NVMe  Samsung SSD 980",
+		Description: "Samsung SSD 980, NVMe, no partitions."}, o)
 }

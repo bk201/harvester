@@ -53,7 +53,7 @@ func (s *disksStep) describe(cfg *config.HarvesterConfig, _ *State) (*v1.WizardS
 			dataOptions := slices.Clone(options)
 			for i := range dataOptions {
 				if dataOptions[i].Value == install.Device {
-					dataOptions[i].Text += " (installation disk)"
+					dataOptions[i].Text += " (system disk)"
 				}
 			}
 			desc.Fields = append(desc.Fields, v1.WizardField{ID: string(field), Label: "Data disk", Kind: v1.FieldSelect,
@@ -295,13 +295,55 @@ func DiskSelectionCompleteAfterInstallationDiskConfirmation(install config.Insta
 	return install.Role == config.RoleWitness || install.SkipLonghornDefaultDisk
 }
 
-// diskOption is a disk as a choice: its name, with its size and model as
-// the detail.
+// diskOption is a disk as a choice: its name, with its size, kind and
+// model as the detail (columns separated by two spaces), and the rest of
+// what is known about it as the description.
 func diskOption(d host.Disk) v1.WizardOption {
 	name, size, _ := strings.Cut(d.Text, " ")
-	detail := size
-	if d.Model != "" {
-		detail += "  " + d.Model
+	return v1.WizardOption{
+		Value:       d.Path,
+		Text:        name,
+		Detail:      strings.Join([]string{size, d.Kind(), d.Model}, "  "),
+		Description: diskDescription(d),
 	}
-	return v1.WizardOption{Value: d.Path, Text: name, Detail: detail}
+}
+
+// transportText names how a disk is attached.
+func transportText(transport string) string {
+	switch transport {
+	case "nvme":
+		return "NVMe"
+	case "iscsi":
+		return "iSCSI"
+	case "virtio":
+		return "virtual disk (virtio)"
+	}
+	return strings.ToUpper(transport)
+}
+
+// diskDescription describes a disk: model, serial number, how it is
+// attached, its partitions and whether it holds Harvester.
+func diskDescription(d host.Disk) string {
+	var parts []string
+	if d.Model != "" {
+		parts = append(parts, d.Model)
+	}
+	if d.Serial != "" {
+		parts = append(parts, "serial "+d.Serial)
+	}
+	if t := transportText(d.Transport); t != "" {
+		parts = append(parts, t)
+	}
+	switch n := len(d.Partitions); {
+	case n == 0:
+		parts = append(parts, "no partitions")
+	case n <= 4:
+		parts = append(parts, fmt.Sprintf("%d partitions: %s", n, strings.Join(d.Partitions, ", ")))
+	default:
+		parts = append(parts, fmt.Sprintf("%d partitions: %s and %d more", n, strings.Join(d.Partitions[:4], ", "), n-4))
+	}
+	if d.HasHarvester {
+		parts = append(parts, "holds an earlier Harvester installation")
+	}
+	return strings.Join(parts, ", ") + "."
 }
