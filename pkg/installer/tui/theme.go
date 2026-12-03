@@ -1,6 +1,10 @@
 package tui
 
 import (
+	"time"
+
+	"charm.land/bubbles/v2/spinner"
+	"charm.land/bubbles/v2/textinput"
 	"charm.land/lipgloss/v2"
 )
 
@@ -10,33 +14,61 @@ import (
 // underline or italic (shown as colors), and only glyphs of the default
 // console font.
 var (
-	colorTitle  = lipgloss.BrightCyan
-	colorBorder = lipgloss.Cyan
-	colorDim    = lipgloss.BrightBlack
-	colorError  = lipgloss.BrightRed
-	colorOK     = lipgloss.BrightGreen
-	colorWarn   = lipgloss.BrightYellow
-	colorSelBg  = lipgloss.Blue
-	colorSelFg  = lipgloss.BrightWhite
+	colorAccent  = lipgloss.Green
+	colorHeading = lipgloss.BrightGreen
+	colorBright  = lipgloss.BrightWhite
+	colorBorder  = lipgloss.BrightBlack
+	colorDim     = lipgloss.BrightBlack
+	colorError   = lipgloss.BrightRed
+	colorOK      = lipgloss.BrightGreen
+	colorWarn    = lipgloss.BrightYellow
+	colorSelBg   = lipgloss.Blue
+	colorSelFg   = lipgloss.BrightWhite
 
-	styleTitle    = lipgloss.NewStyle().Foreground(colorTitle)
+	// styleBar is the title bar.
+	styleBar = lipgloss.NewStyle().Background(colorAccent).Foreground(colorBright)
+	// styleTitle is the title of a page.
+	styleTitle = lipgloss.NewStyle().Foreground(colorBright)
+	// styleHeading is a heading within a page.
+	styleHeading  = lipgloss.NewStyle().Foreground(colorHeading)
 	styleLabel    = lipgloss.NewStyle().Width(labelWidth)
-	styleFocus    = lipgloss.NewStyle().Width(labelWidth).Foreground(colorTitle)
+	styleFocus    = lipgloss.NewStyle().Width(labelWidth).Foreground(colorBright)
+	styleBright   = lipgloss.NewStyle().Foreground(colorBright)
 	styleSelected = lipgloss.NewStyle().Background(colorSelBg).Foreground(colorSelFg)
 	styleDim      = lipgloss.NewStyle().Foreground(colorDim)
 	styleError    = lipgloss.NewStyle().Foreground(colorError)
 	styleOK       = lipgloss.NewStyle().Foreground(colorOK)
 	styleWarn     = lipgloss.NewStyle().Foreground(colorWarn)
-	styleKey      = lipgloss.NewStyle().Foreground(colorWarn)
-	styleFrame    = lipgloss.NewStyle().Border(lipgloss.NormalBorder()).BorderForeground(colorBorder).Padding(0, 1)
+	styleKey      = lipgloss.NewStyle().Foreground(colorBright)
+	styleBox      = lipgloss.NewStyle().Border(lipgloss.NormalBorder()).BorderForeground(colorBorder)
+	styleLogo     = lipgloss.NewStyle().Foreground(colorAccent)
 
 	// themeStyles are checked by the theme test.
 	themeStyles = []lipgloss.Style{
-		styleTitle, styleLabel, styleFocus, styleSelected, styleDim, styleError, styleOK, styleWarn, styleKey, styleFrame,
+		styleBar, styleTitle, styleHeading, styleLabel, styleFocus, styleBright, styleSelected, styleDim,
+		styleError, styleOK, styleWarn, styleKey, styleBox, styleLogo,
 	}
 )
 
-const labelWidth = 22
+const (
+	// labelWidth is the width of the label column of a form.
+	labelWidth = 18
+	// sidebarWidth is the width of the list of pages.
+	sidebarWidth = 14
+	// minSidebarWidth is the narrowest screen with the list of pages.
+	minSidebarWidth = 72
+)
+
+// pulse is a spinner drawn with console glyphs.
+var pulse = spinner.Spinner{Frames: []string{"░", "▒", "▓", "█", "▓", "▒"}, FPS: time.Second / 8}
+
+// inputStyles are the styles of text fields.
+func inputStyles() textinput.Styles {
+	s := textinput.DefaultDarkStyles()
+	s.Focused = textinput.StyleState{Text: styleBright, Placeholder: styleDim, Prompt: styleBright}
+	s.Blurred = textinput.StyleState{Text: lipgloss.NewStyle(), Placeholder: styleDim, Prompt: lipgloss.NewStyle()}
+	return s
+}
 
 // clearScreen resets the attributes and clears the screen. The Linux
 // console has no alternate screen, so the last frame stays visible after

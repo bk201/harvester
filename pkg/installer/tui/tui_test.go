@@ -3,11 +3,13 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"image/color"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -17,7 +19,7 @@ import (
 	v1 "github.com/harvester/harvester/pkg/installer/api/v1"
 )
 
-func key(k string) tea.KeyPressMsg {
+func press(k string) tea.KeyPressMsg {
 	switch k {
 	case "enter":
 		return tea.KeyPressMsg{Code: tea.KeyEnter}
@@ -44,47 +46,47 @@ func key(k string) tea.KeyPressMsg {
 
 func typeText(f *form, text string) {
 	for _, r := range text {
-		f.update(key(string(r)))
+		f.update(press(string(r)))
 	}
 }
 
-var networkStep = v1.WizardStep{ID: "network", Title: "Configure network", Note: "a note", Fields: []v1.WizardField{
-	{ID: "interfaces", Label: "Management NIC", Kind: v1.FieldMultiSelect, Options: []v1.WizardOption{
-		{Value: "eth0", Text: "eth0(52:54:00:00:00:01, up)"}, {Value: "eth1", Text: "eth1(52:54:00:00:00:02, up)"},
+var networkStep = v1.WizardStep{ID: "network", Name: "Network", Title: "Network", Note: "a note", Fields: []v1.WizardField{
+	{ID: "interfaces", Label: "Management NICs", Kind: v1.FieldMultiSelect, Help: "More than one NIC forms a bond.", Options: []v1.WizardOption{
+		{Value: "eth0", Text: "eth0", Detail: "52:54:00:00:00:01  up"}, {Value: "eth1", Text: "eth1", Detail: "52:54:00:00:00:02  up"},
 	}},
-	{ID: "vlanId", Label: "VLAN ID (optional)", Kind: v1.FieldText},
+	{ID: "vlanId", Label: "VLAN ID", Kind: v1.FieldText, Placeholder: "none"},
 	{ID: "method", Label: "IPv4 Method", Kind: v1.FieldSelect, Value: "dhcp", Preview: true, Options: []v1.WizardOption{
 		{Value: "dhcp", Text: "Automatic (DHCP)"}, {Value: "static", Text: "Static"},
 	}},
-	{ID: "token", Label: "Token", Kind: v1.FieldPassword},
+	{ID: "token", Label: "Token", Kind: v1.FieldPassword, Section: "Cluster"},
 }}
 
 func TestForm(t *testing.T) {
 	f := newForm(networkStep, nil, 80)
 	f.focusCmd()
 
-	action, _ := f.update(key("down"))
+	action, _ := f.update(press("down"))
 	assert.Equal(t, formNone, action)
-	f.update(key("space"))
+	f.update(press("space"))
 	assert.Equal(t, "eth1", f.values()["interfaces"], "down moves within the checklist first")
 
-	f.update(key("down"))
+	f.update(press("down"))
 	assert.Equal(t, 1, f.focus, "down past the last option moves to the next field")
 	typeText(f, "100")
-	f.update(key("enter"))
+	f.update(press("enter"))
 	assert.Equal(t, 2, f.focus, "enter moves to the next field")
 
-	action, _ = f.update(key("right"))
+	action, _ = f.update(press("right"))
 	assert.Equal(t, formPreview, action, "a select that changes the step asks for a preview")
-	f.update(key("down"))
+	f.update(press("down"))
 	typeText(f, "secret")
-	action, _ = f.update(key("enter"))
+	action, _ = f.update(press("enter"))
 	assert.Equal(t, formSubmit, action, "enter on the last field submits")
 
 	assert.Equal(t, map[string]string{"interfaces": "eth1", "vlanId": "100", "method": "static", "token": "secret"}, f.values())
-	assert.NotContains(t, f.view(), "secret", "passwords are masked")
+	assert.NotContains(t, f.view(40), "secret", "passwords are masked")
 
-	action, _ = f.update(key("esc"))
+	action, _ = f.update(press("esc"))
 	assert.Equal(t, formBack, action)
 
 	// A preview keeps what the user typed.
@@ -96,21 +98,77 @@ func TestForm(t *testing.T) {
 func TestFormErrors(t *testing.T) {
 	f := newForm(networkStep, nil, 80)
 	f.errors = map[string]string{"vlanId": "VLAN ID should be a number 1 ~ 4094.", "": "Configure network failed"}
-	view := f.view()
+	view := f.view(40)
 	assert.Contains(t, view, "VLAN ID should be a number")
 	assert.Contains(t, view, "Configure network failed")
 }
 
 func TestFormLongLabel(t *testing.T) {
-	step := v1.WizardStep{ID: "sshKeys", Fields: []v1.WizardField{
-		{ID: "passwordAuth", Label: "SSH password authentication (with keys)", Kind: v1.FieldSelect, Value: "yes", Options: []v1.WizardOption{
+	step := v1.WizardStep{ID: "ssh", Fields: []v1.WizardField{
+		{ID: "passwordAuth", Label: "SSH password authentication", Kind: v1.FieldSelect, Value: "yes", Options: []v1.WizardOption{
 			{Value: "yes", Text: "Enabled"}, {Value: "no", Text: "Disabled"},
 		}},
 	}}
-	lines := strings.Split(ansiCodes.ReplaceAllString(newForm(step, nil, 80).view(), ""), "\n")
+	lines := strings.Split(ansiCodes.ReplaceAllString(newForm(step, nil, 70).view(10), ""), "\n")
 	require.Len(t, lines, 2, "a long label takes a line of its own")
-	assert.Equal(t, "SSH password authentication (with keys)", strings.TrimSpace(lines[0]))
-	assert.Equal(t, strings.Repeat(" ", labelWidth)+"< Enabled >", strings.TrimRight(lines[1], " "))
+	assert.Equal(t, "▶ SSH password authentication", strings.TrimSpace(lines[0]), "the focused label is marked")
+	assert.Equal(t, strings.Repeat(" ", markerWidth+labelWidth)+"(•) Enabled   ( ) Disabled", strings.TrimRight(lines[1], " "))
+}
+
+func TestWidgets(t *testing.T) {
+	f := newForm(v1.WizardStep{Fields: []v1.WizardField{
+		{ID: "method", Kind: v1.FieldSelect, Options: []v1.WizardOption{{Value: "dhcp", Text: "DHCP"}, {Value: "static", Text: "Static"}}},
+		{ID: "bond", Kind: v1.FieldSelect, Options: []v1.WizardOption{{Value: "a", Text: "a"}, {Value: "b", Text: "b"}, {Value: "c", Text: "c"}, {Value: "d", Text: "d"}}},
+		{ID: "mode", Kind: v1.FieldSelect, Options: []v1.WizardOption{{Value: "create", Text: "Create", Description: "A new cluster"}, {Value: "join", Text: "Join"}}},
+		{ID: "disk", Kind: v1.FieldSelect, Options: []v1.WizardOption{{Value: "/dev/vda", Text: "vda 500G", Detail: "QEMU HARDDISK"}}},
+		{ID: "nics", Kind: v1.FieldMultiSelect},
+		{ID: "name", Kind: v1.FieldText},
+	}}, nil, 60)
+	widgets := make([]widget, 0, len(f.fields))
+	for _, field := range f.fields {
+		widgets = append(widgets, field.widget)
+	}
+	assert.Equal(t, []widget{widgetRadio, widgetCycle, widgetList, widgetList, widgetChecks, widgetText}, widgets)
+
+	// A list changes its choice with up and down, then leaves the field.
+	f.focus = 2
+	action, _ := f.update(press("down"))
+	assert.Equal(t, formNone, action)
+	assert.Equal(t, "join", f.values()["mode"])
+	f.update(press("down"))
+	assert.Equal(t, 3, f.focus)
+
+	view := ansiCodes.ReplaceAllString(f.view(30), "")
+	assert.Contains(t, view, "(•) Join")
+	assert.Contains(t, view, "A new cluster", "descriptions show under their option")
+	assert.Contains(t, view, "vda 500G  QEMU HARDDISK", "details show in a column")
+}
+
+func TestFormScrolls(t *testing.T) {
+	fields := make([]v1.WizardField, 0, 8)
+	for _, id := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+		fields = append(fields, v1.WizardField{ID: id, Label: id, Kind: v1.FieldText, Value: "value " + id})
+	}
+	f := newForm(v1.WizardStep{Fields: fields}, nil, 60)
+	f.focusField("h")
+	view := ansiCodes.ReplaceAllString(f.view(4), "")
+	assert.Contains(t, view, "value h", "the focused field shows")
+	assert.Contains(t, view, "↑ more")
+	assert.NotContains(t, view, "value a")
+}
+
+func TestSummary(t *testing.T) {
+	step := v1.WizardStep{ID: "confirm", Summary: []v1.SummarySection{
+		{Title: "Network", Items: []v1.SummaryItem{{Label: "Hostname", Value: "node1"}}},
+		{Title: "Cluster", Items: []v1.SummaryItem{{Label: "VIP", Value: "10.0.0.100"}}},
+	}, Note: "The disks will be formatted."}
+	narrow := ansiCodes.ReplaceAllString(newForm(step, nil, 60).view(20), "")
+	assert.Contains(t, narrow, "Hostname          node1")
+	wide := strings.Split(ansiCodes.ReplaceAllString(newForm(step, nil, 120).view(20), ""), "\n")
+	assert.Contains(t, wide[0], "Network")
+	assert.Contains(t, wide[0], "Cluster", "a wide screen shows the sections in two columns")
+	keys := newForm(step, nil, 60).keys()
+	assert.Equal(t, "install", keys[0].Help().Desc)
 }
 
 func TestTheme(t *testing.T) {
@@ -201,14 +259,33 @@ func TestWizardFlow(t *testing.T) {
 
 func TestInstallScreen(t *testing.T) {
 	m := newTestModel()
+	m = update(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 	m.screen = screenInstall
-	m = update(t, m, eventMsg{event: v1.Event{Type: v1.EventLog, Line: "Partitioning /dev/vda"}})
-	m = update(t, m, eventMsg{event: v1.Event{Type: v1.EventInstall, Install: &v1.InstallStatus{Phase: v1.InstallRunning, RebootPending: true}}})
-	view := m.View().Content
-	assert.Contains(t, view, "Partitioning /dev/vda")
-	assert.Contains(t, view, "The system will reboot")
-	assert.Contains(t, view, "Ctrl+C cancel the reboot")
-	assertConsoleGlyphs(t, view)
+	m = update(t, m, eventMsg{event: v1.Event{Type: v1.EventLog, Line: "Importing image archive 1/2: a.tar.zst..."}})
+	m = update(t, m, eventMsg{event: v1.Event{Type: v1.EventInstall, Install: &v1.InstallStatus{Phase: v1.InstallRunning,
+		Stages: []string{"Checking", "Loading images", "Finishing"}, Stage: "Loading images", Progress: 50}}})
+	view := ansiCodes.ReplaceAllString(m.View().Content, "")
+	assert.Contains(t, view, "Loading images")
+	assert.Contains(t, view, "50%")
+	assert.Contains(t, view, "Importing image archive 1/2", "the last lines of the output show")
+	assertConsoleGlyphs(t, m.View().Content)
+
+	for i := 0; i < 50; i++ {
+		m = update(t, m, eventMsg{event: v1.Event{Type: v1.EventLog, Line: fmt.Sprintf("line %d", i)}})
+	}
+	m = update(t, m, press("l"))
+	logView := ansiCodes.ReplaceAllString(m.View().Content, "")
+	assert.Contains(t, logView, "Install log")
+	assert.Contains(t, logView, "line 49")
+	assert.Contains(t, logView, "line 33", "the log fills the screen")
+	m = update(t, m, press("l"))
+
+	rebootAt := time.Now().Add(5 * time.Second)
+	m = update(t, m, eventMsg{event: v1.Event{Type: v1.EventInstall, Install: &v1.InstallStatus{Phase: v1.InstallRunning,
+		RebootPending: true, RebootAt: &rebootAt, Progress: 100}}})
+	view = ansiCodes.ReplaceAllString(m.View().Content, "")
+	assert.Contains(t, view, "The system reboots in")
+	assert.Contains(t, view, "cancel the reboot")
 
 	next, cmd := m.Update(cancelRebootMsg{})
 	require.NotNil(t, cmd)
@@ -225,22 +302,58 @@ func TestDashboard(t *testing.T) {
 	assert.Contains(t, view, "node1")
 	assertConsoleGlyphs(t, view)
 
-	m = update(t, m, key("f12"))
+	m = update(t, m, press("f12"))
 	assert.Equal(t, screenUnlock, m.screen)
 	m = update(t, m, unlockMsg{ok: false})
 	assert.Contains(t, m.View().Content, "Invalid password")
 	next, cmd := m.Update(unlockMsg{ok: true})
 	require.NotNil(t, cmd)
 	assert.True(t, next.(Model).Shell)
-	m = update(t, m, key("esc"))
+	m = update(t, m, press("esc"))
 	assert.Equal(t, screenDashboard, m.screen)
 }
 
-func TestFits80x24(t *testing.T) {
-	m := newTestModel()
-	m = update(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-	m = update(t, m, wizardMsg{wizard: &v1.Wizard{Steps: []v1.WizardStep{networkStep}}})
-	for i, line := range strings.Split(ansiCodes.ReplaceAllString(m.View().Content, ""), "\n") {
-		assert.LessOrEqual(t, len([]rune(line)), 80, "line %d is wider than 80 columns: %q", i, line)
+// TestScreensFit renders every screen at the sizes of a serial console
+// and of the VGA console with the cirrus and virtio displays.
+func TestScreensFit(t *testing.T) {
+	summary := v1.WizardStep{ID: "confirm", Name: "Summary", Title: "Summary", Note: "Continue?"}
+	for _, title := range []string{"Installation", "Disks", "Network", "Cluster", "Services", "SSH"} {
+		summary.Summary = append(summary.Summary, v1.SummarySection{Title: title, Items: []v1.SummaryItem{
+			{Label: "First", Value: "a value"}, {Label: "Second", Value: "another value"}, {Label: "Third", Value: "a third, longer value of this item"},
+		}})
+	}
+	wizard := &v1.Wizard{Steps: []v1.WizardStep{networkStep, summary}}
+	screens := map[string]func(Model) Model{
+		"wizard": func(m Model) Model { return update(t, m, wizardMsg{wizard: wizard}) },
+		"summary": func(m Model) Model {
+			return update(t, m, wizardMsg{wizard: wizard, goTo: "confirm"})
+		},
+		"install": func(m Model) Model {
+			m = update(t, m, wizardMsg{wizard: wizard})
+			m.screen = screenInstall
+			for i := 0; i < 100; i++ {
+				m.onEvent(v1.Event{Type: v1.EventLog, Line: strings.Repeat("a long line of install output ", 6)})
+			}
+			return update(t, m, eventMsg{event: v1.Event{Type: v1.EventInstall, Install: &v1.InstallStatus{Phase: v1.InstallRunning,
+				Stages: []string{"One", "Two", "Three", "Four", "Five"}, Stage: "Three", Progress: 40}}})
+		},
+		"dashboard": func(m Model) Model {
+			m.screen = screenDashboard
+			return update(t, m, dashboardMsg{dashboard: &v1.Dashboard{ManagementURL: "https://10.0.0.100", Hostname: "node1",
+				Address: "10.0.0.5", ClusterStatus: "Ready", NodeStatus: "Ready"}})
+		},
+	}
+	for _, size := range [][2]int{{80, 24}, {128, 48}, {160, 50}} {
+		for name, show := range screens {
+			m := newTestModel()
+			m = update(t, m, tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+			view := show(m).View().Content
+			lines := strings.Split(ansiCodes.ReplaceAllString(view, ""), "\n")
+			assert.Len(t, lines, size[1], "%s at %dx%d fills the screen", name, size[0], size[1])
+			for i, line := range lines {
+				assert.LessOrEqual(t, len([]rune(line)), size[0], "%s at %dx%d: line %d is too wide: %q", name, size[0], size[1], i, line)
+			}
+			assertConsoleGlyphs(t, view)
+		}
 	}
 }

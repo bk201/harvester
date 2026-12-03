@@ -7,8 +7,10 @@ cel.dev/expr
 # charm.land/bubbles/v2 v2.2.2
 ## explicit; go 1.26.0
 charm.land/bubbles/v2/cursor
+charm.land/bubbles/v2/help
 charm.land/bubbles/v2/internal/runeutil
 charm.land/bubbles/v2/key
+charm.land/bubbles/v2/progress
 charm.land/bubbles/v2/spinner
 charm.land/bubbles/v2/textinput
 charm.land/bubbles/v2/viewport
@@ -147,6 +149,9 @@ github.com/chai2010/gettext-go/po
 # github.com/charmbracelet/colorprofile v0.4.3
 ## explicit; go 1.25.0
 github.com/charmbracelet/colorprofile
+# github.com/charmbracelet/harmonica v0.2.0
+## explicit; go 1.16
+github.com/charmbracelet/harmonica
 # github.com/charmbracelet/ultraviolet v0.0.0-20261008173134-6b8d4baf91b4
 ## explicit; go 1.26.0
 github.com/charmbracelet/ultraviolet

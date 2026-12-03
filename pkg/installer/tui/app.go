@@ -13,7 +13,6 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	v1 "github.com/harvester/harvester/pkg/installer/api/v1"
 	"github.com/harvester/harvester/pkg/installer/apiclient"
@@ -112,6 +111,9 @@ type Model struct {
 	password  textinput.Model
 	unlockErr string
 
+	// showLog shows the whole install log instead of the stages.
+	showLog bool
+
 	// Shell is true when the user unlocked the console to get a shell.
 	Shell bool
 }
@@ -122,12 +124,13 @@ func NewModel(ctx context.Context, api API) Model {
 	password.Prompt = ""
 	password.EchoMode = textinput.EchoPassword
 	password.EchoCharacter = '*'
+	password.SetStyles(inputStyles())
 	return Model{
 		api:      api,
 		ctx:      ctx,
 		width:    80,
 		height:   24,
-		spin:     spinner.New(spinner.WithSpinner(spinner.Line), spinner.WithStyle(styleWarn)),
+		spin:     spinner.New(spinner.WithSpinner(pulse), spinner.WithStyle(styleHeading)),
 		log:      viewport.New(viewport.WithWidth(74), viewport.WithHeight(12)),
 		password: password,
 	}
@@ -229,8 +232,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.log.SetWidth(max(20, m.width-6))
-		m.log.SetHeight(max(5, m.height-10))
+		m.resizeForm()
+		m.resizeLog()
 		return m, nil
 	case spinner.TickMsg:
 		var cmd tea.Cmd
@@ -298,6 +301,7 @@ func (m Model) onSystem(msg systemMsg) (tea.Model, tea.Cmd) {
 	}
 	if msg.install != nil && msg.install.Phase != v1.InstallIdle {
 		m.screen = screenInstall
+		m.resizeLog()
 		m.install = *msg.install
 		return m, tea.Batch(m.acquireLease(), m.watch(apiclient.InstallEvents))
 	}
@@ -334,7 +338,7 @@ func (m Model) onWizard(msg wizardMsg) (tea.Model, tea.Cmd) {
 		m.err = "The installer has no steps to show"
 		return m, nil
 	}
-	m.form = newForm(m.wizard.Steps[m.stepIndex], nil, m.width)
+	m.form = newForm(m.wizard.Steps[m.stepIndex], nil, m.contentWidth())
 	return m, m.form.focusCmd()
 }
 
@@ -356,7 +360,7 @@ func (m Model) onSubmit(msg submitMsg) (tea.Model, tea.Cmd) {
 		if result.Step != nil && msg.step == m.currentStep() {
 			typed := m.form.values()
 			focus := m.form.fields[m.form.focus].def.ID
-			m.form = newForm(*result.Step, typed, m.width)
+			m.form = newForm(*result.Step, typed, m.contentWidth())
 			return m, m.form.focusField(focus)
 		}
 		return m, nil
@@ -406,6 +410,7 @@ func (m Model) afterStep(next string) (tea.Model, tea.Cmd) {
 	if next == v1.StepInstall {
 		m.busy = ""
 		m.screen = screenInstall
+		m.resizeLog()
 		m.install = v1.InstallStatus{Phase: v1.InstallRunning}
 		return m, m.watch(apiclient.InstallEvents)
 	}
@@ -450,7 +455,7 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case formBack:
 			if m.stepIndex > 0 {
 				m.stepIndex--
-				m.form = newForm(m.wizard.Steps[m.stepIndex], nil, m.width)
+				m.form = newForm(m.wizard.Steps[m.stepIndex], nil, m.contentWidth())
 				return m, tea.Batch(m.form.focusCmd(), m.fetchWizard(m.currentStep()))
 			}
 		}
@@ -466,6 +471,9 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 					return cancelRebootMsg{err: err}
 				}
 			}
+		case "l":
+			m.showLog = !m.showLog
+			return m, nil
 		case "up", "down", "pgup", "pgdown", "home", "end":
 			var cmd tea.Cmd
 			m.log, cmd = m.log.Update(msg)
@@ -502,44 +510,109 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 // View renders the current screen.
 func (m Model) View() tea.View {
-	var title, body, hints string
+	pages := m.pages()
+	l := newLayout(m.width, m.height, pages)
+	var content string
 	switch m.screen {
-	case screenConnecting:
-		title = "Harvester installer"
-		body = m.spin.View() + " Connecting to the installer..."
-		if m.err != "" {
-			body += "\n\n" + styleError.Render(m.err)
-		}
+	case screenDashboard, screenUnlock:
+		content = m.dashboardView()
+	case screenInstall:
+		title, body, keys := m.installView(l)
+		content = l.screen(m.titleBar(l), pages, title, "", body, keys)
 	case screenWizard:
 		step := m.wizard.Steps[m.stepIndex]
-		title = step.Title
-		body = m.form.view()
-		hints = m.form.hints()
+		height := l.contentHeight
+		var extra []string
 		if m.busy != "" {
-			body += "\n\n" + m.spin.View() + " " + m.busy
+			extra = append(extra, "", m.spin.View()+" "+m.busy)
 		}
-	case screenInstall:
-		title, body, hints = m.installView()
-	case screenDashboard, screenUnlock:
-		title, body, hints = m.dashboardView()
+		if m.err != "" {
+			extra = append(extra, "", styleError.Render("! "+m.err))
+		}
+		if m.readOnly != "" {
+			extra = append(extra, "", styleWarn.Render(m.readOnly))
+		}
+		body := m.form.view(height - len(extra))
+		if len(extra) > 0 {
+			body += "\n" + strings.Join(extra, "\n")
+		}
+		progress := fmt.Sprintf("%d/%d", m.stepIndex+1, len(m.wizard.Steps))
+		content = l.screen(m.titleBar(l), pages, step.Title, progress, body, m.form.keys())
+	default:
+		body := m.spin.View() + " Connecting to the installer..."
+		if m.err != "" {
+			body += "\n\n" + styleError.Render("! "+m.err)
+		}
+		content = l.screen(m.titleBar(l), nil, "Starting", "", body, nil)
 	}
-	if m.err != "" && m.screen != screenConnecting {
-		body += "\n\n" + styleError.Render(m.err)
-	}
-	if m.readOnly != "" && m.screen == screenWizard {
-		body += "\n\n" + styleWarn.Render(m.readOnly)
-	}
-
-	width := max(40, m.width-2)
-	frame := styleFrame.Width(width).Render(styleTitle.Render(title) + "\n\n" + body)
-	header := styleDim.Render("Harvester " + m.version())
-	parts := []string{header, frame}
-	if hints != "" {
-		parts = append(parts, styleDim.Render(hints))
-	}
-	v := tea.NewView(lipgloss.JoinVertical(lipgloss.Left, parts...))
+	v := tea.NewView(content)
 	v.AltScreen = true
 	return v
+}
+
+// titleBar is the title bar of the installer screens.
+func (m Model) titleBar(l layout) string {
+	right := m.version()
+	if m.sys != nil && m.sys.Console != "" {
+		right += " · " + m.sys.Console
+	}
+	return titleBar(l.width, "HARVESTER INSTALLER", right)
+}
+
+// pages is the list of pages of the wizard, and the install after it.
+func (m Model) pages() []pageItem {
+	if m.wizard == nil {
+		return nil
+	}
+	var items []pageItem
+	for i, s := range m.wizard.Steps {
+		name := s.Name
+		if name == "" {
+			name = s.Title
+		}
+		state := pagePending
+		switch {
+		case m.screen == screenInstall || i < m.stepIndex:
+			state = pageDone
+		case i == m.stepIndex && m.screen == screenWizard:
+			state = pageCurrent
+		}
+		items = append(items, pageItem{name: name, state: state})
+	}
+	installState := pagePending
+	if m.screen == screenInstall {
+		installState = pageCurrent
+	}
+	return append(items, pageItem{name: "Install", state: installState})
+}
+
+// contentWidth is the width of the content area of the wizard.
+func (m Model) contentWidth() int {
+	return newLayout(m.width, m.height, m.pages()).contentWidth
+}
+
+// resizeLog sizes the install log to the content area, keeping it at the
+// end when it was there.
+func (m *Model) resizeLog() {
+	l := newLayout(m.width, m.height, m.pages())
+	atBottom := m.log.AtBottom()
+	m.log.SetWidth(l.contentWidth)
+	m.log.SetHeight(l.contentHeight)
+	if atBottom {
+		m.log.GotoBottom()
+	}
+}
+
+// resizeForm lays out the form again for a new screen size, keeping what
+// was typed.
+func (m *Model) resizeForm() {
+	if m.form == nil {
+		return
+	}
+	old := m.form
+	m.form = newForm(old.step, old.values(), m.contentWidth())
+	m.form.focus, m.form.errors, m.form.scroll = old.focus, old.errors, old.scroll
+	m.form.focusCmd()
 }
 
 func (m Model) version() string {
@@ -547,64 +620,6 @@ func (m Model) version() string {
 		return ""
 	}
 	return m.sys.Version
-}
-
-func (m Model) installView() (string, string, string) {
-	title := "Installing Harvester"
-	status := m.spin.View() + " Installing..."
-	hints := "↑/↓ scroll the log"
-	switch {
-	case m.install.Phase == v1.InstallFailed:
-		status = styleError.Render("Installation failed: " + m.install.Error)
-	case m.install.RebootCancelled:
-		status = styleOK.Render("Installation completed. The reboot was cancelled.")
-	case m.install.RebootPending:
-		status = styleOK.Render("Installation completed. The system will reboot.")
-		hints = "Ctrl+C cancel the reboot and open a shell · ↑/↓ scroll the log"
-	case m.install.Phase == v1.InstallSucceeded:
-		status = styleOK.Render("Installation completed.")
-	}
-	m.log.SetWidth(max(20, m.width-6))
-	m.log.SetHeight(max(5, m.height-10))
-	return title, status + "\n\n" + m.log.View(), hints
-}
-
-func (m Model) dashboardView() (string, string, string) {
-	d := m.dashboard
-	if d == nil {
-		return "Harvester", m.spin.View() + " Loading...", ""
-	}
-	url := d.ManagementURL
-	if url == "" {
-		url = "Unavailable"
-	}
-	row := func(label, value string) string { return styleLabel.Render(label) + value + "\n" }
-	body := styleTitle.Render("Harvester Cluster") + "\n" +
-		row("Management URL", url) +
-		row("Status", statusText(d.ClusterStatus)) + "\n" +
-		styleTitle.Render("Node") + "\n" +
-		row("Hostname", d.Hostname) +
-		row("IP Address", d.Address) +
-		row("Status", statusText(d.NodeStatus))
-	hints := "F12 switch to the shell"
-	if m.screen == screenUnlock {
-		body += "\n" + styleLabel.Render("Admin password") + m.password.View()
-		if m.unlockErr != "" {
-			body += "\n" + styleLabel.Render("") + styleError.Render(m.unlockErr)
-		}
-		hints = "Enter unlock · Esc back"
-	}
-	return "Harvester", strings.TrimRight(body, "\n"), hints
-}
-
-func statusText(status string) string {
-	switch status {
-	case "Ready":
-		return styleOK.Render(status)
-	case "NotReady":
-		return styleWarn.Render(status)
-	}
-	return status
 }
 
 // errNoServer is returned when the server socket is missing.

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -21,9 +22,26 @@ const (
 	formPreview
 )
 
+// widget is how a field is shown and edited.
+type widget int
+
+const (
+	// widgetText is a text or password input.
+	widgetText widget = iota
+	// widgetRadio shows a few short choices on one line.
+	widgetRadio
+	// widgetList shows the choices one per line, with their details.
+	widgetList
+	// widgetCycle shows the chosen value; Left and Right change it.
+	widgetCycle
+	// widgetChecks shows check boxes, one per line.
+	widgetChecks
+)
+
 // formField is the input of a wizard field.
 type formField struct {
 	def     v1.WizardField
+	widget  widget
 	input   textinput.Model
 	choice  int
 	checked map[string]bool
@@ -36,7 +54,17 @@ type form struct {
 	fields []*formField
 	focus  int
 	errors map[string]string
-	width  int
+	// width is the width of the content area.
+	width int
+	// scroll is the first line shown of a step without fields.
+	scroll int
+}
+
+// markerWidth is the width of the focus marker before a label.
+const markerWidth = 2
+
+func (f *form) valueWidth() int {
+	return max(16, f.width-markerWidth-labelWidth)
 }
 
 // newForm returns a form for the step. Values typed before, by field ID,
@@ -48,7 +76,7 @@ func newForm(step v1.WizardStep, typed map[string]string, width int) *form {
 		if v, ok := typed[def.ID]; ok {
 			value = v
 		}
-		field := &formField{def: def}
+		field := &formField{def: def, widget: widgetFor(def, f.valueWidth())}
 		switch def.Kind {
 		case v1.FieldSelect:
 			field.choice = max(0, slices.IndexFunc(def.Options, func(o v1.WizardOption) bool { return o.Value == value }))
@@ -62,8 +90,10 @@ func newForm(step v1.WizardStep, typed map[string]string, width int) *form {
 		default:
 			field.input = textinput.New()
 			field.input.Prompt = ""
+			field.input.Placeholder = def.Placeholder
+			field.input.SetStyles(inputStyles())
 			field.input.SetValue(value)
-			field.input.SetWidth(max(10, width-labelWidth-6))
+			field.input.SetWidth(f.valueWidth() - 1)
 			if def.Kind == v1.FieldPassword {
 				field.input.EchoMode = textinput.EchoPassword
 				field.input.EchoCharacter = '*'
@@ -74,11 +104,32 @@ func newForm(step v1.WizardStep, typed map[string]string, width int) *form {
 	return f
 }
 
+// widgetFor picks how to show a field.
+func widgetFor(def v1.WizardField, width int) widget {
+	switch def.Kind {
+	case v1.FieldMultiSelect:
+		return widgetChecks
+	case v1.FieldSelect:
+		total := 0
+		for _, o := range def.Options {
+			if o.Description != "" || o.Detail != "" {
+				return widgetList
+			}
+			total += lipgloss.Width(o.Text) + 7
+		}
+		if len(def.Options) <= 3 && total <= width {
+			return widgetRadio
+		}
+		return widgetCycle
+	}
+	return widgetText
+}
+
 // focusCmd focuses the current field.
 func (f *form) focusCmd() tea.Cmd {
 	var cmd tea.Cmd
 	for i, field := range f.fields {
-		if field.def.Kind != v1.FieldText && field.def.Kind != v1.FieldPassword {
+		if field.widget != widgetText {
 			continue
 		}
 		if i == f.focus {
@@ -127,41 +178,64 @@ func (f *form) move(delta int) tea.Cmd {
 	return f.focusCmd()
 }
 
+// choose changes the choice of a select field.
+func (f *form) choose(field *formField, delta int) formAction {
+	n := len(field.def.Options)
+	if n == 0 {
+		return formNone
+	}
+	field.choice = (field.choice + delta + n) % n
+	if field.def.Preview {
+		return formPreview
+	}
+	return formNone
+}
+
 // update handles a key press.
 func (f *form) update(msg tea.KeyPressMsg) (formAction, tea.Cmd) {
-	key := msg.String()
-	if key == "esc" {
+	k := msg.String()
+	if k == "esc" {
 		return formBack, nil
 	}
 	if len(f.fields) == 0 {
-		if key == "enter" {
+		switch k {
+		case "enter":
 			return formSubmit, nil
+		case "up":
+			f.scroll = max(0, f.scroll-1)
+		case "down":
+			f.scroll = min(f.scroll+1, len(f.lines()))
+		case "pgup":
+			f.scroll = max(0, f.scroll-10)
+		case "pgdown":
+			f.scroll = min(f.scroll+10, len(f.lines()))
 		}
 		return formNone, nil
 	}
 	field := f.fields[f.focus]
 	last := f.focus == len(f.fields)-1
 
-	switch field.def.Kind {
-	case v1.FieldSelect:
-		n := len(field.def.Options)
-		switch key {
-		case "left", "right", "space":
-			if n == 0 {
-				return formNone, nil
-			}
-			if key == "left" {
-				field.choice = (field.choice + n - 1) % n
-			} else {
-				field.choice = (field.choice + 1) % n
-			}
-			if field.def.Preview {
-				return formPreview, nil
-			}
-			return formNone, nil
+	switch field.widget {
+	case widgetRadio, widgetCycle:
+		switch k {
+		case "left":
+			return f.choose(field, -1), nil
+		case "right", "space":
+			return f.choose(field, 1), nil
 		}
-	case v1.FieldMultiSelect:
-		switch key {
+	case widgetList:
+		switch k {
+		case "up":
+			if field.choice > 0 {
+				return f.choose(field, -1), nil
+			}
+		case "down":
+			if field.choice < len(field.def.Options)-1 {
+				return f.choose(field, 1), nil
+			}
+		}
+	case widgetChecks:
+		switch k {
 		case "up":
 			if field.cursor > 0 {
 				field.cursor--
@@ -181,7 +255,7 @@ func (f *form) update(msg tea.KeyPressMsg) (formAction, tea.Cmd) {
 		}
 	}
 
-	switch key {
+	switch k {
 	case "up", "shift+tab":
 		return formNone, f.move(-1)
 	case "down", "tab":
@@ -193,7 +267,7 @@ func (f *form) update(msg tea.KeyPressMsg) (formAction, tea.Cmd) {
 		return formNone, f.move(1)
 	}
 
-	if field.def.Kind == v1.FieldText || field.def.Kind == v1.FieldPassword {
+	if field.widget == widgetText {
 		var cmd tea.Cmd
 		field.input, cmd = field.input.Update(msg)
 		return formNone, cmd
@@ -201,85 +275,284 @@ func (f *form) update(msg tea.KeyPressMsg) (formAction, tea.Cmd) {
 	return formNone, nil
 }
 
-// view renders the fields with their errors.
-func (f *form) view() string {
-	var b strings.Builder
-	for _, section := range f.step.Summary {
-		b.WriteString(styleTitle.Render(section.Title) + "\n")
-		for _, item := range section.Items {
-			b.WriteString(styleLabel.Render(item.Label) + item.Value + "\n")
+// keys are the key bindings for the focused field, for the key bar.
+func (f *form) keys() []key.Binding {
+	back := keyBinding("esc", "back")
+	if len(f.fields) == 0 {
+		next := keyBinding("enter", "continue")
+		if f.step.ID == "confirm" {
+			next = keyBinding("enter", "install")
 		}
-		b.WriteString("\n")
+		if len(f.step.Summary) > 0 {
+			return []key.Binding{next, keyBinding("↑/↓", "scroll"), back}
+		}
+		return []key.Binding{next, back}
 	}
+	next := keyBinding("enter", "next")
+	if f.focus == len(f.fields)-1 {
+		next = keyBinding("enter", "continue")
+	}
+	switch f.fields[f.focus].widget {
+	case widgetRadio, widgetCycle:
+		return []key.Binding{keyBinding("←/→", "change"), keyBinding("↑/↓", "field"), next, back}
+	case widgetList:
+		return []key.Binding{keyBinding("↑/↓", "choose"), next, back}
+	case widgetChecks:
+		return []key.Binding{keyBinding("space", "select"), keyBinding("↑/↓", "move"), next, back}
+	}
+	return []key.Binding{keyBinding("↑/↓", "field"), next, back}
+}
+
+// view renders the step in height lines at most, scrolled so the focused
+// field shows.
+func (f *form) view(height int) string {
+	lines := f.lines()
+	start, end := focusLines(lines)
+	offset := 0
+	if len(lines) > height {
+		if len(f.fields) == 0 {
+			offset = min(f.scroll, len(lines)-height)
+		} else {
+			offset = min(max(0, end-height+1), start)
+		}
+	}
+	shown := lines[offset:min(len(lines), offset+height)]
+	if offset > 0 {
+		shown[0] = styleDim.Render("  ↑ more")
+	}
+	if offset+height < len(lines) {
+		shown[len(shown)-1] = styleDim.Render("  ↓ more")
+	}
+	return strings.Join(shown, "\n")
+}
+
+// focusMark marks the lines of the focused field.
+const focusMark = "\x00"
+
+// focusLines returns the first and last lines of the focused field and
+// removes their marks.
+func focusLines(lines []string) (int, int) {
+	start, end := -1, 0
+	for i, line := range lines {
+		if strings.Contains(line, focusMark) {
+			if start < 0 {
+				start = i
+			}
+			end = i
+			lines[i] = strings.ReplaceAll(line, focusMark, "")
+		}
+	}
+	return max(start, 0), end
+}
+
+// lines renders the whole step. The lines of the focused field carry a
+// focusMark.
+func (f *form) lines() []string {
+	var out []string
+	if len(f.step.Summary) > 0 {
+		out = append(out, summaryLines(f.step.Summary, f.width)...)
+	}
+	indent := strings.Repeat(" ", markerWidth+labelWidth)
+	vw := f.valueWidth()
+	wrapValue := func(text string, style lipgloss.Style) []string {
+		wrapped := strings.Split(lipgloss.NewStyle().Width(vw).Render(text), "\n")
+		ls := make([]string, 0, len(wrapped))
+		for _, l := range wrapped {
+			ls = append(ls, indent+style.Render(strings.TrimRight(l, " ")))
+		}
+		return ls
+	}
+
 	for i, field := range f.fields {
 		focused := i == f.focus
-		label := labelFor(field.def.Label, focused)
-		switch field.def.Kind {
-		case v1.FieldSelect:
-			text := ""
-			if len(field.def.Options) > 0 {
-				text = field.def.Options[field.choice].Text
+		if field.def.Section != "" {
+			if len(out) > 0 {
+				out = append(out, "")
 			}
-			value := "< " + text + " >"
-			if focused {
-				value = styleSelected.Render(value)
-			}
-			b.WriteString(label + value + "\n")
-		case v1.FieldMultiSelect:
-			b.WriteString(label + "\n")
-			if len(field.def.Options) == 0 {
-				b.WriteString(styleLabel.Render("") + styleDim.Render("(none)") + "\n")
-			}
-			for j, o := range field.def.Options {
-				mark := "[ ]"
-				if field.checked[o.Value] {
-					mark = "[x]"
-				}
-				line := mark + " " + o.Text
-				if focused && j == field.cursor {
-					line = styleSelected.Render(line)
-				}
-				b.WriteString(styleLabel.Render("") + line + "\n")
-			}
-		default:
-			b.WriteString(label + field.input.View() + "\n")
+			out = append(out, sectionLine(field.def.Section, f.width))
+		}
+		values := field.valueLines(focused, vw)
+		block := labelLines(field.def.Label, focused, values[0])
+		for _, v := range values[1:] {
+			block = append(block, indent+v)
+		}
+		if focused && field.def.Help != "" {
+			block = append(block, wrapValue(field.def.Help, styleDim)...)
 		}
 		if msg := f.errors[field.def.ID]; msg != "" {
-			b.WriteString(styleLabel.Render("") + styleError.Render(msg) + "\n")
+			block = append(block, wrapValue("! "+msg, styleError)...)
 		}
+		if focused {
+			for j := range block {
+				block[j] += focusMark
+			}
+		}
+		out = append(out, block...)
 	}
+
+	wrap := lipgloss.NewStyle().Width(f.width)
 	if f.step.Note != "" {
-		b.WriteString("\n" + lipgloss.NewStyle().Width(max(20, f.width-6)).Render(f.step.Note) + "\n")
+		if len(out) > 0 && out[len(out)-1] != "" {
+			out = append(out, "")
+		}
+		out = append(out, strings.Split(wrap.Render(f.step.Note), "\n")...)
 	}
 	if msg := f.errors[""]; msg != "" {
-		b.WriteString("\n" + lipgloss.NewStyle().Width(max(20, f.width-6)).Foreground(colorError).Render(msg) + "\n")
+		out = append(out, "")
+		out = append(out, strings.Split(wrap.Foreground(colorError).Render("! "+msg), "\n")...)
 	}
-	return strings.TrimRight(b.String(), "\n")
+	return out
 }
 
-// labelFor renders a field label in the label column. A label too long for
-// the column goes on a line of its own, and the value starts below it.
-func labelFor(text string, focused bool) string {
-	style := styleLabel
+// labelLines renders a label with the first value line. A label too long
+// for the label column goes on a line of its own.
+func labelLines(label string, focused bool, value string) []string {
+	marker, style := "  ", styleLabel
 	if focused {
-		style = styleFocus
+		marker, style = styleBright.Render("▶ "), styleFocus
 	}
-	if lipgloss.Width(text) < labelWidth {
-		return style.Render(text)
+	if lipgloss.Width(label) < labelWidth {
+		return []string{marker + style.Render(label) + value}
 	}
-	return style.UnsetWidth().Render(text) + "\n" + styleLabel.Render("")
+	return []string{marker + style.UnsetWidth().Render(label), strings.Repeat(" ", markerWidth+labelWidth) + value}
 }
 
-// hints are the key hints of the focused field.
-func (f *form) hints() string {
-	if len(f.fields) == 0 {
-		return "Enter continue · Esc back"
+// sectionLine is a heading with a rule to the width.
+func sectionLine(title string, width int) string {
+	rule := max(0, width-lipgloss.Width(title)-1)
+	return styleHeading.Render(title) + " " + styleDim.Render(strings.Repeat("─", rule))
+}
+
+// valueLines renders the value of a field, one or more lines.
+func (field *formField) valueLines(focused bool, width int) []string {
+	opts := field.def.Options
+	switch field.widget {
+	case widgetRadio:
+		parts := make([]string, 0, len(opts))
+		for i, o := range opts {
+			mark := "( ) "
+			if i == field.choice {
+				mark = "(•) "
+			}
+			text := mark + o.Text
+			if focused && i == field.choice {
+				text = styleSelected.Render(text)
+			}
+			parts = append(parts, text)
+		}
+		return []string{strings.Join(parts, "   ")}
+	case widgetCycle:
+		text := ""
+		if len(opts) > 0 {
+			text = opts[field.choice].Text
+		}
+		if focused {
+			return []string{styleBright.Render("← ") + styleSelected.Render(text) + styleBright.Render(" →")}
+		}
+		return []string{text}
+	case widgetList, widgetChecks:
+		if len(opts) == 0 {
+			return []string{styleDim.Render("(none)")}
+		}
+		textWidth := 0
+		for _, o := range opts {
+			textWidth = max(textWidth, lipgloss.Width(o.Text))
+		}
+		var lines []string
+		for i, o := range opts {
+			var mark string
+			var current bool
+			if field.widget == widgetList {
+				mark, current = "( ) ", i == field.choice
+				if current {
+					mark = "(•) "
+				}
+			} else {
+				mark, current = "[ ] ", i == field.cursor
+				if field.checked[o.Value] {
+					mark = "[x] "
+				}
+			}
+			text := mark + o.Text
+			if o.Detail != "" {
+				text += strings.Repeat(" ", textWidth-lipgloss.Width(o.Text)+2)
+			}
+			if focused && current {
+				text = styleSelected.Render(text)
+			}
+			line := text
+			if o.Detail != "" {
+				line += styleDim.Render(o.Detail)
+			}
+			lines = append(lines, lipgloss.NewStyle().MaxWidth(width).Render(line))
+			if o.Description != "" && field.widget == widgetList {
+				for _, d := range strings.Split(lipgloss.NewStyle().Width(max(10, width-4)).Render(o.Description), "\n") {
+					lines = append(lines, "    "+styleDim.Render(strings.TrimRight(d, " ")))
+				}
+			}
+		}
+		return lines
 	}
-	switch f.fields[f.focus].def.Kind {
-	case v1.FieldSelect:
-		return "←/→ choose · ↑/↓ field · Enter next · Esc back"
-	case v1.FieldMultiSelect:
-		return "Space select · ↑/↓ move · Enter next · Esc back"
+	return []string{field.input.View()}
+}
+
+// summaryLines renders summary sections, in two columns when the width
+// allows.
+func summaryLines(sections []v1.SummarySection, width int) []string {
+	render := func(secs []v1.SummarySection, w int) []string {
+		var out []string
+		valueWidth := max(10, w-labelWidth)
+		for i, s := range secs {
+			if i > 0 {
+				out = append(out, "")
+			}
+			out = append(out, sectionLine(s.Title, w))
+			for _, item := range s.Items {
+				value := lipgloss.NewStyle().Width(valueWidth).Render(item.Value)
+				for j, v := range strings.Split(value, "\n") {
+					label := ""
+					if j == 0 {
+						label = item.Label
+					}
+					out = append(out, styleDim.Width(labelWidth).Render(label)+strings.TrimRight(v, " "))
+				}
+			}
+		}
+		return out
 	}
-	return "↑/↓ field · Enter next · Esc back"
+	const minColumn = 44
+	if width < 2*minColumn+3 || len(sections) < 2 {
+		return append(render(sections, width), "")
+	}
+	// Split the sections where the two columns are closest in length.
+	colWidth := (width - 3) / 2
+	best, bestDiff := 1, 1<<30
+	for i := 1; i < len(sections); i++ {
+		d := len(render(sections[:i], colWidth)) - len(render(sections[i:], colWidth))
+		if d < 0 {
+			d = -d
+		}
+		if d < bestDiff {
+			best, bestDiff = i, d
+		}
+	}
+	left, right := render(sections[:best], colWidth), render(sections[best:], colWidth)
+	var out []string
+	for i := 0; i < max(len(left), len(right)); i++ {
+		l, r := "", ""
+		if i < len(left) {
+			l = left[i]
+		}
+		if i < len(right) {
+			r = right[i]
+		}
+		out = append(out, padRight(l, colWidth)+"   "+r)
+	}
+	return append(out, "")
+}
+
+// padRight pads s with spaces to the width, cutting it when it is wider.
+func padRight(s string, width int) string {
+	s = lipgloss.NewStyle().MaxWidth(width).Render(s)
+	return s + strings.Repeat(" ", max(0, width-lipgloss.Width(s)))
 }
