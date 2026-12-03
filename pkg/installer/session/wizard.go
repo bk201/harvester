@@ -92,7 +92,7 @@ func NewWizard(deps WizardDeps) *Wizard {
 		StepConfigURL:      configURLStep{},
 		StepSSHKeys:        &sshKeysStep{w: w},
 		StepSSHD:           sshdStep{},
-		StepConfirm:        confirmStep{},
+		StepConfirm:        confirmStep{w: w},
 	}
 	p := w.parts
 	creating := func(cfg *config.HarvesterConfig) bool { return cfg.Install.Mode != config.ModeJoin }

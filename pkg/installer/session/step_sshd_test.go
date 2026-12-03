@@ -3,6 +3,7 @@ package session
 import (
 	"testing"
 
+	v1 "github.com/harvester/harvester/pkg/installer/api/v1"
 	"github.com/harvester/harvester/pkg/installer/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -36,8 +37,9 @@ func TestSSHD(t *testing.T) {
 
 	confirm, err := describePart(w, cfg, st, StepConfirm)
 	require.NoError(t, err)
-	assert.Contains(t, confirm.Note, "SFTP: enabled")
-	assert.Contains(t, confirm.Note, "disable SSH password auth: yes")
+	assert.Contains(t, confirm.Summary, v1.SummarySection{Title: "SSH", Items: []v1.SummaryItem{
+		{Label: "SSH keys", Value: "1 imported"}, {Label: "SFTP", Value: "enabled"}, {Label: "Password login", Value: "disabled"},
+	}})
 
 	require.Nil(t, submit(t, w, cfg, st, StepSSHKeys, map[string]string{"sshKeyUrl": ""}))
 	assert.False(t, cfg.OS.SSHD.DisablePasswordAuth, "removing the keys turns password login back on")

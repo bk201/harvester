@@ -204,6 +204,13 @@ func (f *form) update(msg tea.KeyPressMsg) (formAction, tea.Cmd) {
 // view renders the fields with their errors.
 func (f *form) view() string {
 	var b strings.Builder
+	for _, section := range f.step.Summary {
+		b.WriteString(styleTitle.Render(section.Title) + "\n")
+		for _, item := range section.Items {
+			b.WriteString(styleLabel.Render(item.Label) + item.Value + "\n")
+		}
+		b.WriteString("\n")
+	}
 	for i, field := range f.fields {
 		focused := i == f.focus
 		label := labelFor(field.def.Label, focused)
