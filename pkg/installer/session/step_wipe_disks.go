@@ -46,7 +46,7 @@ func (w *Wizard) wipeDiskOptions(cfg *config.HarvesterConfig) []v1.WizardOption 
 	var options []v1.WizardOption
 	for _, d := range installed {
 		if d.Path != cfg.Install.Device && d.Path != cfg.Install.DataDisk {
-			options = append(options, v1.WizardOption{Value: d.Path, Text: d.Text})
+			options = append(options, v1.WizardOption{Value: d.Path, Text: d.Text, Detail: d.Model})
 		}
 	}
 	return options

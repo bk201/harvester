@@ -40,7 +40,7 @@ func (s *networkStep) describe(cfg *config.HarvesterConfig, _ *State) (*v1.Wizar
 	}
 	nicOptions := make([]v1.WizardOption, 0, len(nics))
 	for _, nic := range nics {
-		nicOptions = append(nicOptions, v1.WizardOption{Value: nic.Name, Text: fmt.Sprintf("%s(%s, %s)", nic.Name, nic.HwAddr, nic.State)})
+		nicOptions = append(nicOptions, v1.WizardOption{Value: nic.Name, Text: nic.Name, Detail: nic.HwAddr + "  " + nicStateText(nic.State)})
 	}
 	network := cfg.ManagementInterface
 	names := make([]string, 0, len(network.Interfaces))
@@ -223,4 +223,17 @@ func parseNetwork(values map[string]string, hwAddr func(string) (string, error))
 		}
 	}
 	return network, errs, values["networkType"]
+}
+
+// nicStateText describes the state of a NIC for the user.
+func nicStateText(state string) string {
+	switch state {
+	case v1.NICStateUp:
+		return "up"
+	case v1.NICStateDown:
+		return "down"
+	case v1.NICStateLowerDown:
+		return "no link"
+	}
+	return "not found"
 }

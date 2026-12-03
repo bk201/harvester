@@ -24,3 +24,11 @@ func TestMode(t *testing.T) {
 	assert.False(t, st.InstallModeOnly, "changing the mode resets install-only")
 	assert.Equal(t, config.RoleDefault, cfg.Install.Role)
 }
+
+func TestModeOptionsDescribed(t *testing.T) {
+	step, err := NewWizard((&fakeHost{}).deps()).Step(config.NewHarvesterConfig(), &State{}, StepMode)
+	require.NoError(t, err)
+	for _, o := range step.Fields[0].Options {
+		assert.NotEmpty(t, o.Description, o.Value)
+	}
+}

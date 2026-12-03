@@ -941,3 +941,15 @@ func TestParseDisksInvalidJSON(t *testing.T) {
 	_, _, err := ParseDisks([]byte("not json"))
 	assert.Error(t, err)
 }
+
+func TestParseDisksModel(t *testing.T) {
+	all, _, err := ParseDisks([]byte(`{"blockdevices": [
+		{"name": "vda", "size": "500G", "type": "disk", "wwn": null, "serial": null, "model": null},
+		{"name": "sda", "size": "1.8T", "type": "disk", "wwn": "0x5000c500a1b2c3d4", "serial": "ZA1", "model": "ST2000NM0055-1V4 "}
+	]}`))
+	require.NoError(t, err)
+	assert.Equal(t, []Disk{
+		{Path: "/dev/sda", Text: "sda 1.8T", Model: "ST2000NM0055-1V4"},
+		{Path: "/dev/vda", Text: "vda 500G"},
+	}, all)
+}

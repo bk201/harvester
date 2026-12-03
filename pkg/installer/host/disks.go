@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -21,6 +21,8 @@ type Disk struct {
 	Path string
 	// Text is the name and size, for example "sda 500G".
 	Text string
+	// Model is the disk model, if the disk reports one.
+	Model string
 }
 
 // internal objects to parse lsblk output
@@ -35,13 +37,14 @@ type Device struct {
 	WWN      string   `json:"wwn,omitempty"`
 	Serial   string   `json:"serial,omitempty"`
 	Label    string   `json:"label,omitempty"`
+	Model    string   `json:"model,omitempty"`
 	Children []Device `json:"children,omitempty"`
 }
 
 // ListDisks returns the unique disks of the host and the ones that hold a
 // Harvester installation, each sorted by name.
 func ListDisks() (all, installed []Disk, err error) {
-	output, err := RunCommand(exec.Command("/bin/sh", "-c", `lsblk -J -o NAME,SIZE,TYPE,WWN,SERIAL,LABEL`))
+	output, err := RunCommand(exec.Command("/bin/sh", "-c", `lsblk -J -o NAME,SIZE,TYPE,WWN,SERIAL,LABEL,MODEL`))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -49,31 +52,30 @@ func ListDisks() (all, installed []Disk, err error) {
 }
 
 // ParseDisks parses the JSON output of
-// `lsblk -J -o NAME,SIZE,TYPE,WWN,SERIAL,LABEL` like ListDisks.
+// `lsblk -J -o NAME,SIZE,TYPE,WWN,SERIAL,LABEL,MODEL` like ListDisks.
 func ParseDisks(lsblkJSON []byte) (all, installed []Disk, err error) {
 	resultMap, err := filterUniqueDisks(lsblkJSON)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	disks := make([]string, 0, len(resultMap))
-	hvstInstalledDisks := make([]string, 0)
 	for _, device := range resultMap {
-		disks = append(disks, generateDiskEntry(device))
+		disk := Disk{
+			Path:  "/dev/" + device.Name,
+			Text:  fmt.Sprintf("%s %s", device.Name, device.Size),
+			Model: strings.TrimSpace(device.Model),
+		}
+		all = append(all, disk)
 		if deviceContainsCOSPartition(device) {
-			hvstInstalledDisks = append(hvstInstalledDisks, generateDiskEntry(device))
+			installed = append(installed, disk)
 		}
 	}
 
-	// ordered result makes the stable item list on the downstream DropDown widget
-	sort.Strings(disks)
-	sort.Strings(hvstInstalledDisks)
-
-	return diskEntries(disks), diskEntries(hvstInstalledDisks), nil
-}
-
-func generateDiskEntry(d Device) string {
-	return fmt.Sprintf("%s %s", d.Name, d.Size)
+	// Sorted by name, so the choices keep their order.
+	byPath := func(a, b Disk) int { return strings.Compare(a.Path, b.Path) }
+	slices.SortFunc(all, byPath)
+	slices.SortFunc(installed, byPath)
+	return all, installed, nil
 }
 
 // filterUniqueDisks will dedup results of disk output to generate a map[disName]Device of unique devices
@@ -132,18 +134,4 @@ func deviceContainsCOSPartition(disk Device) bool {
 		}
 	}
 	return false
-}
-
-func diskEntries(lines []string) []Disk {
-	var disks []Disk
-	for _, line := range lines {
-		splits := strings.SplitN(line, " ", 2)
-		if len(splits) == 2 {
-			disks = append(disks, Disk{
-				Path: "/dev/" + splits[0],
-				Text: line,
-			})
-		}
-	}
-	return disks
 }

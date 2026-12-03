@@ -138,7 +138,7 @@ func (s *disksStep) diskOptions() ([]v1.WizardOption, error) {
 	}
 	options := make([]v1.WizardOption, 0, len(all))
 	for _, d := range all {
-		options = append(options, v1.WizardOption{Value: d.Path, Text: d.Text})
+		options = append(options, v1.WizardOption{Value: d.Path, Text: d.Text, Detail: d.Model})
 	}
 	return options, nil
 }

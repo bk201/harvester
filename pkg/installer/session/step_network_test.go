@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	v1 "github.com/harvester/harvester/pkg/installer/api/v1"
 	"github.com/harvester/harvester/pkg/installer/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -47,3 +48,15 @@ func TestNetwork(t *testing.T) {
 }
 
 const engineNoDefaultRoute = "No default route found. Please check the router setting on the DHCP server."
+
+func TestNetworkNICOptions(t *testing.T) {
+	w := NewWizard((&fakeHost{}).deps())
+	cfg := config.NewHarvesterConfig()
+	cfg.Install.Mode = config.ModeCreate
+	step, err := w.Step(cfg, &State{}, StepNetwork)
+	require.NoError(t, err)
+	assert.Equal(t, []v1.WizardOption{
+		{Value: "eth0", Text: "eth0", Detail: "52:54:00:00:00:01  up"},
+		{Value: "eth1", Text: "eth1", Detail: "52:54:00:00:00:02  no link"},
+	}, step.Fields[0].Options)
+}

@@ -15,13 +15,16 @@ type modeStep struct{}
 func (modeStep) describe(cfg *config.HarvesterConfig, st *State) (*v1.WizardStep, error) {
 	title := "Choose installation mode"
 	options := []v1.WizardOption{
-		{Value: config.ModeCreate, Text: "Create a new Harvester cluster"},
-		{Value: config.ModeJoin, Text: "Join an existing Harvester cluster"},
+		{Value: config.ModeCreate, Text: "Create a new Harvester cluster",
+			Description: "This node becomes the first node of a new cluster."},
+		{Value: config.ModeJoin, Text: "Join an existing Harvester cluster",
+			Description: "This node joins a cluster through its management address."},
 	}
 	if st.AlreadyInstalled {
 		title = "Harvester already installed. Choose configuration mode"
 	} else {
-		options = append(options, v1.WizardOption{Value: config.ModeInstall, Text: "Install Harvester binaries only"})
+		options = append(options, v1.WizardOption{Value: config.ModeInstall, Text: "Install Harvester binaries only",
+			Description: "Copy Harvester to the disk and configure it on the first boot."})
 	}
 	value := cfg.Install.Mode
 	if st.InstallModeOnly {

@@ -204,6 +204,11 @@ const (
 type WizardOption struct {
 	Value string `json:"value"`
 	Text  string `json:"text"`
+	// Detail is secondary text shown in a column next to Text, for example
+	// the MAC address and state of a NIC or the model of a disk.
+	Detail string `json:"detail,omitempty"`
+	// Description explains the option; clients show it under the option.
+	Description string `json:"description,omitempty"`
 }
 
 // WizardField is a field of a wizard step.
@@ -218,14 +223,38 @@ type WizardField struct {
 	// Preview is true when changing the field can change the step, so the
 	// client asks for a preview.
 	Preview bool `json:"preview,omitempty"`
+	// Section is a heading shown above this field, starting a group of
+	// fields within the step.
+	Section string `json:"section,omitempty"`
+	// Help is a short hint shown while the field has the focus.
+	Help string `json:"help,omitempty"`
+	// Placeholder is shown in an empty text field.
+	Placeholder string `json:"placeholder,omitempty"`
 }
 
 // WizardStep is a step of the install wizard.
 type WizardStep struct {
-	ID     string        `json:"id"`
+	ID string `json:"id"`
+	// Name is a short name of the step, for a list of the steps.
+	Name   string        `json:"name,omitempty"`
 	Title  string        `json:"title"`
 	Note   string        `json:"note,omitempty"`
 	Fields []WizardField `json:"fields,omitempty"`
+	// Summary is read-only content shown before the fields, for example
+	// the choices of the other steps on the confirmation step.
+	Summary []SummarySection `json:"summary,omitempty"`
+}
+
+// SummarySection is a titled list of labelled values.
+type SummarySection struct {
+	Title string        `json:"title"`
+	Items []SummaryItem `json:"items,omitempty"`
+}
+
+// SummaryItem is a labelled value of a summary section.
+type SummaryItem struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
 }
 
 // Wizard is the ordered list of steps for the current choices. It changes
