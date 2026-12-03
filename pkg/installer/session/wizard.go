@@ -91,6 +91,7 @@ func NewWizard(deps WizardDeps) *Wizard {
 		StepConfigURL:      configURLStep{},
 		StepSSHKeys:        &sshKeysStep{w: w},
 		StepSSHD:           sshdStep{},
+		StepAddons:         addonsStep{},
 		StepConfirm:        confirmStep{w: w},
 	}
 	p := w.parts
@@ -120,6 +121,7 @@ func NewWizard(deps WizardDeps) *Wizard {
 			{name: "Cluster network", section: "Cluster network", step: p[StepClusterNetwork],
 				when: func(cfg *config.HarvesterConfig) bool { return cfg.Install.Mode == config.ModeCreate }},
 		}},
+		{id: StepAddons, name: "Addons", title: "Addons", parts: []part{{step: p[StepAddons]}}},
 		{id: StepServices, name: "Services", title: "Services", parts: []part{
 			{name: "NTP", step: p[StepNTP]},
 			{name: "Proxy", section: "HTTP proxy", step: p[StepProxy]},
@@ -149,7 +151,12 @@ func (w *Wizard) Steps(cfg *config.HarvesterConfig, st *State) []string {
 			return append(steps, StepConfirm)
 		}
 	}
-	return append(steps, StepNetwork, StepCluster, StepServices, StepConfirm)
+	steps = append(steps, StepNetwork, StepCluster)
+	// Addons are enabled by the first node of a cluster.
+	if cfg.Install.Mode != config.ModeJoin {
+		steps = append(steps, StepAddons)
+	}
+	return append(steps, StepServices, StepConfirm)
 }
 
 // Next returns the step after the given one, or "" after the last.

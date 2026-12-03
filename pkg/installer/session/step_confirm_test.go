@@ -31,7 +31,7 @@ func TestSummary(t *testing.T) {
 	step, err := w.Step(cfg, &State{}, StepConfirm)
 	require.NoError(t, err)
 	assert.Equal(t, "Summary", step.Name)
-	assert.Equal(t, []string{"Installation", "Disks", "Network", "Cluster", "Services", "SSH"}, summaryTitles(step))
+	assert.Equal(t, []string{"Installation", "Disks", "Network", "Cluster", "Addons", "Services", "SSH"}, summaryTitles(step))
 	assert.Contains(t, step.Summary[1].Items, v1.SummaryItem{Label: "Data disk", Value: "/dev/vdb"})
 	assert.Contains(t, step.Summary[2].Items, v1.SummaryItem{Label: "IPv4 address", Value: "DHCP"})
 	assert.Contains(t, step.Summary[3].Items, v1.SummaryItem{Label: "Token", Value: "set"}, "the token is not shown")

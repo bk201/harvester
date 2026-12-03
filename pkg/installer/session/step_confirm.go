@@ -118,6 +118,10 @@ func (s confirmStep) describe(cfg *config.HarvesterConfig, st *State) (*v1.Wizar
 			)
 		}
 
+		if install.Mode != config.ModeJoin {
+			add("Addons", item("Enabled", orNone(strings.Join(enabledAddons(cfg), ", "))))
+		}
+
 		add("Services",
 			item("NTP servers", orNone(strings.Join(cfg.OS.NTPServers, ", "))),
 			item("HTTP proxy", orNone(s.w.deps.Proxy())),

@@ -287,8 +287,17 @@ func (f *form) help() string {
 	}
 	field := f.fields[f.focus]
 	var parts []string
-	if field.widget == widgetList && len(field.def.Options) > 0 {
-		if d := field.def.Options[field.choice].Description; d != "" {
+	if len(field.def.Options) > 0 {
+		// The option under the cursor: the choice of a list, or the
+		// check box the cursor is on.
+		var d string
+		switch field.widget {
+		case widgetList:
+			d = field.def.Options[field.choice].Description
+		case widgetChecks:
+			d = field.def.Options[field.cursor].Description
+		}
+		if d != "" {
 			parts = append(parts, d)
 		}
 	}

@@ -478,3 +478,12 @@ func TestLongList(t *testing.T) {
 	assert.Len(t, slices.DeleteFunc(lines, func(l string) bool { return !strings.Contains(l, "disk") }), 1,
 		"a long list without the focus shows only its choice")
 }
+
+func TestCheckBoxHelp(t *testing.T) {
+	f := newForm(v1.WizardStep{Fields: []v1.WizardField{{ID: "addons", Kind: v1.FieldMultiSelect, Options: []v1.WizardOption{
+		{Value: "a", Text: "a", Description: "first addon"}, {Value: "b", Text: "b", Description: "second addon"},
+	}}}}, nil, 60)
+	assert.Equal(t, "first addon", f.help())
+	f.update(press("down"))
+	assert.Equal(t, "second addon", f.help(), "the help follows the cursor")
+}
