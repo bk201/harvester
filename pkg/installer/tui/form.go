@@ -302,7 +302,7 @@ func (f *form) keys() []key.Binding {
 	back := keyBinding("esc", "back")
 	if len(f.fields) == 0 {
 		next := keyBinding("enter", "continue")
-		if f.step.ID == "confirm" {
+		if f.step.ID == confirmStep {
 			next = keyBinding("enter", "install")
 		}
 		if len(f.step.Summary) > 0 {

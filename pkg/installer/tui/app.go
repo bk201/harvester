@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
@@ -110,6 +111,10 @@ type Model struct {
 	dashboard *v1.Dashboard
 	password  textinput.Model
 	unlockErr string
+
+	// confirm shows the dialog that confirms the install, and
+	// confirmInstall is true when its Install button is chosen.
+	confirm, confirmInstall bool
 
 	// logView is how much of the install output the install screen shows.
 	logView logView
@@ -444,9 +449,17 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.busy != "" || m.form == nil {
 			return m, nil
 		}
+		if m.confirm {
+			return m.onConfirmKey(key)
+		}
 		action, cmd := m.form.update(msg)
 		switch action {
 		case formSubmit:
+			if m.currentStep() == confirmStep {
+				// Installing formats the disks: ask once more.
+				m.confirm, m.confirmInstall = true, false
+				return m, nil
+			}
 			m.busy = "Checking..."
 			m.form.errors = nil
 			return m, m.submit(m.currentStep(), m.form.values(), false)
@@ -545,7 +558,14 @@ func (m Model) View() tea.View {
 		}
 		body := strings.Join(append(lines, help...), "\n")
 		progress := fmt.Sprintf("%d/%d", m.stepIndex+1, len(m.wizard.Steps))
-		content = l.screen(m.titleBar(l), pages, step.Title, progress, body, m.form.keys())
+		keys := m.form.keys()
+		if m.confirm {
+			keys = []key.Binding{keyBinding("←/→", "choose"), keyBinding("enter", "confirm"), keyBinding("esc", "cancel")}
+		}
+		content = l.screen(m.titleBar(l), pages, step.Title, progress, body, keys)
+		if m.confirm {
+			content = overlay(content, l.width, l.height, m.confirmDialog(l))
+		}
 	default:
 		body := m.spin.View() + " Connecting to the installer..."
 		if m.err != "" {

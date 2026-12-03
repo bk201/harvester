@@ -400,3 +400,46 @@ func TestHelpArea(t *testing.T) {
 	require.Positive(t, help)
 	assert.Equal(t, len(lines)-3, help, "the help is at the bottom of the content")
 }
+
+func TestConfirmInstall(t *testing.T) {
+	m := newTestModel()
+	m = update(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	summary := v1.WizardStep{ID: confirmStep, Name: "Summary", Title: "Summary", Note: "The disks will be formatted.",
+		Summary: []v1.SummarySection{{Title: "Disks", Items: []v1.SummaryItem{{Label: "Installation disk", Value: "/dev/vda"}}}}}
+	m = update(t, m, wizardMsg{wizard: &v1.Wizard{Steps: []v1.WizardStep{summary}}})
+
+	next, cmd := m.Update(press("enter"))
+	m = next.(Model)
+	assert.Nil(t, cmd, "enter on the summary asks before installing")
+	require.True(t, m.confirm)
+	view := ansiCodes.ReplaceAllString(m.View().Content, "")
+	assert.Contains(t, view, "Install Harvester?")
+	assert.Contains(t, view, "The disks will be formatted.")
+	assert.Contains(t, view, "HARVESTER INSTALLER", "the dialog is drawn over the page")
+	assert.Contains(t, view, "esc cancel")
+	lines := strings.Split(view, "\n")
+	assert.Len(t, lines, 24)
+	dialog := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "Install Harvester?") })
+	assert.Greater(t, dialog, 4, "the dialog is in the middle of the screen")
+	assert.Greater(t, strings.Index(lines[dialog], "Install Harvester?"), 10)
+	for i, line := range lines {
+		assert.LessOrEqual(t, len([]rune(line)), 80, "line %d is too wide", i)
+	}
+
+	next, cmd = m.Update(press("enter"))
+	m = next.(Model)
+	assert.Nil(t, cmd, "cancel is chosen at first")
+	assert.False(t, m.confirm)
+	assert.Empty(t, m.busy)
+
+	m = update(t, m, press("enter"))
+	m = update(t, m, press("esc"))
+	assert.False(t, m.confirm, "esc closes the dialog")
+
+	m = update(t, m, press("enter"))
+	m = update(t, m, press("left"))
+	require.True(t, m.confirmInstall)
+	next, cmd = m.Update(press("enter"))
+	assert.NotNil(t, cmd, "install submits the summary")
+	assert.NotEmpty(t, next.(Model).busy)
+}
