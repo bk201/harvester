@@ -87,9 +87,14 @@ export class Client {
     return this.request('POST', `/v1/wizard/steps/${encodeURIComponent(id)}`, { values, preview })
   }
 
-  // renewLease keeps the lease; it fails when another client took it.
-  renewLease(holder: string): Promise<Lease> {
-    return this.request('POST', '/v1/session/lease', { holder, token: this.token })
+  // renewLease keeps the lease, or gets it when nobody holds it; it fails
+  // when another client has it.
+  async renewLease(holder: string): Promise<Lease> {
+    const lease = await this.request<Lease>('POST', '/v1/session/lease', { holder, token: this.token })
+    if (lease.token) {
+      this.token = lease.token
+    }
+    return lease
   }
 
   // takeControl takes the lease from the client that holds it.
