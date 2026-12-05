@@ -55,6 +55,12 @@ const (
 	AnnotationSkipPCIDevicesControllerAddonWebhookCheck = prefix + "/skipPCIDevicesControllerAddonWebhookCheck"
 	AnnotationSkipNvidiaDriverToolkitAddonWebhookCheck  = prefix + "/skipNvidiaDriverToolkitAddonWebhookCheck"
 
+	// AnnotationScaleAvailable on a Deployment sets its replicas to the
+	// annotation value, capped at the number of nodes matching the pod's
+	// nodeSelector, and at least 1. It replaces Rancher's
+	// management.cattle.io/scale-available for Harvester workloads.
+	AnnotationScaleAvailable = prefix + "/scale-available"
+
 	// AnnotationSkipResourceQuotaAutoScaling is used to disable to resourcequota auto scaling
 	AnnotationSkipResourceQuotaAutoScaling = prefix + "/skipResourceQuotaAutoScaling"
 
